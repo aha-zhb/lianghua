@@ -5,6 +5,8 @@ import {
   inspectAiOutputIntegrity
 } from "../src/server/ai/output-integrity";
 import { getAiModelMaxOutputTokens } from "../src/server/env";
+import { getOutputTokenLimit } from "../src/server/ai/providers/openai-compatible-provider";
+import { getAiSkill } from "../src/server/ai/skills";
 import type { AiProviderResult } from "../src/server/ai/providers/types";
 import type { AiTask, AiTaskType } from "../src/server/domain";
 
@@ -29,7 +31,7 @@ function main() {
   console.log(JSON.stringify({
     ok: true,
     checked: [
-      "strategy_generation/code_conversion/code_analysis effectiveMaxOutputTokens are 80000 on MiMo and DeepSeek V4",
+      "conversion output is dynamically limited while other AI task limits remain unchanged",
       "strategy_generation greeting/clarify without generatedCode is accepted",
       "semantic placeholders such as pass/return [] do not make output partial",
       "code_analysis without generatedCode is accepted",
@@ -57,11 +59,42 @@ function testEffectiveOutputLimits() {
   for (const type of ["strategy_generation", "code_conversion", "code_analysis"] as const) {
     const config = getAiTaskConfig(type);
     expect(`${type} module max`, config.maxOutputTokens === 80000);
+    const task = createTask(type, {
+      sourcePlatform: "JoinQuant",
+      targetPlatform: type === "code_analysis" ? null : "PTrade",
+      prompt: "test",
+      inputCode: type === "code_conversion" ? "x".repeat(30000) : "def initialize(context):\n    pass\n"
+    });
+    const providerInput = {
+      task,
+      config,
+      skill: getAiSkill(type),
+      apiDocumentContext: {
+        text: "",
+        metadata: {
+          taskId: task.id,
+          taskType: task.type,
+          sourcePlatform: task.sourcePlatform,
+          targetPlatform: task.targetPlatform,
+          detectedApiNames: [],
+          matchedSymbolCount: 0,
+          matchedChunkCount: 0,
+          normalizedFallbackCount: 0,
+          includedApiNames: [],
+          documentContextCharacterCount: 0,
+          estimatedDocumentTokens: 0,
+          documentCompressionApplied: false,
+          retrievalDurationMs: 0,
+          documentBudgetCharacters: 0,
+          outputTokenReserve: 0
+        }
+      }
+    };
 
     for (const [provider, model] of models) {
       const modelMax = getAiModelMaxOutputTokens(provider, model);
-      const effective = Math.min(config.maxOutputTokens, Math.floor(modelMax * 0.75));
-      expect(`${type} ${model} effective 80000`, effective === 80000);
+      const effective = getOutputTokenLimit(providerInput, { modelMaxOutputTokens: modelMax });
+      expect(`${type} ${model} effective limit`, effective === (type === "code_conversion" ? 20000 : 80000));
     }
   }
 }

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRight, CircleDollarSign, Gift, LockKeyhole, Phone, X } from "lucide-react";
+import { ArrowRight, CircleDollarSign, LockKeyhole, Phone, X } from "lucide-react";
 
 type CurrentUserData = {
   user: {
@@ -59,89 +59,25 @@ type LoginModalProps = {
   onLoginSuccess: (data: CurrentUserData) => void;
 };
 
-export function LoginModal({ initialInviteCode, onClose, onLoginSuccess, open }: LoginModalProps) {
+export function LoginModal({ onClose, onLoginSuccess, open }: LoginModalProps) {
   const [phone, setPhone] = useState("");
-  const [code, setCode] = useState("");
-  const [inviteCode, setInviteCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [registering, setRegistering] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [legalError, setLegalError] = useState("");
-  const [sendingCode, setSendingCode] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
-  const [codeCooldownSeconds, setCodeCooldownSeconds] = useState(0);
-  const [hasSentCode, setHasSentCode] = useState(false);
 
   useEffect(() => {
     if (open) {
-      const urlInviteCode = normalizeInviteCode(initialInviteCode || readInviteCodeFromLocation());
-
-      if (urlInviteCode) {
-        setInviteCode(urlInviteCode);
-      }
-
       setAcceptedLegal(false);
       setLegalError("");
     }
-  }, [initialInviteCode, open]);
-
-  useEffect(() => {
-    if (codeCooldownSeconds <= 0) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setCodeCooldownSeconds((current) => Math.max(0, current - 1));
-    }, 1000);
-
-    return () => window.clearTimeout(timer);
-  }, [codeCooldownSeconds]);
+  }, [open]);
 
   if (!open) {
     return null;
-  }
-
-  async function handleSendCode() {
-    if (sendingCode || codeCooldownSeconds > 0) {
-      return;
-    }
-
-    if (!isValidPhone(phone)) {
-      setError("请输入有效手机号");
-      setMessage("");
-      return;
-    }
-
-    setSendingCode(true);
-    setError("");
-    setMessage("");
-
-    try {
-      const response = await fetch("/api/v1/auth/sms-code", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          phone,
-          scene: "login"
-        })
-      });
-      const payload = (await response.json()) as ApiResponse<{ expiresAt: string }>;
-
-      if (!payload.success) {
-        setError(payload.error.message);
-        return;
-      }
-
-      setHasSentCode(true);
-      setCodeCooldownSeconds(60);
-      setMessage("验证码已发送，请注意查收");
-    } catch {
-      setError("验证码发送失败，请稍后再试");
-    } finally {
-      setSendingCode(false);
-    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -158,15 +94,14 @@ export function LoginModal({ initialInviteCode, onClose, onLoginSuccess, open }:
     setLoggingIn(true);
 
     try {
-      const response = await fetch("/api/v1/auth/login", {
+      const response = await fetch(registering ? "/api/v1/auth/register" : "/api/v1/auth/login", {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
           phone,
-          code,
-          inviteCode: normalizeInviteCode(inviteCode) || undefined,
+          password: password || undefined,
           acceptedLegal
         })
       });
@@ -206,7 +141,7 @@ export function LoginModal({ initialInviteCode, onClose, onLoginSuccess, open }:
           </h2>
           <p className="lq-modal-subtitle">
             <CircleDollarSign aria-hidden="true" size={14} />
-            注册即送 300 基础积分
+            使用手机号和密码登录；新用户可直接注册
           </p>
         </div>
 
@@ -227,41 +162,11 @@ export function LoginModal({ initialInviteCode, onClose, onLoginSuccess, open }:
             </span>
           </label>
 
-          <div className="lq-field-group">
-            <label className="lq-field-label" htmlFor="login-code">
-              验证码
-            </label>
-            <div className="lq-code-row">
-              <span className="lq-field">
-                <LockKeyhole aria-hidden="true" size={16} />
-                <input
-                  autoComplete="one-time-code"
-                  id="login-code"
-                  onChange={(event) => setCode(event.target.value)}
-                  placeholder="6 位验证码"
-                  type="text"
-                  value={code}
-                />
-              </span>
-              <button className="lq-code-button" disabled={sendingCode || codeCooldownSeconds > 0} onClick={handleSendCode} type="button">
-                {getCodeButtonText({ codeCooldownSeconds, hasSentCode, sendingCode })}
-              </button>
-            </div>
-          </div>
-
-          <label className="lq-field-group" htmlFor="login-invite">
-            <span className="lq-field-label">邀请码（选填）</span>
+          <label className="lq-field-group" htmlFor="login-password">
+            <span className="lq-field-label">密码</span>
             <span className="lq-field">
-              <Gift aria-hidden="true" size={16} />
-              <input
-                autoComplete="off"
-                id="login-invite"
-                name="invite"
-                onChange={(event) => setInviteCode(normalizeInviteCode(event.target.value))}
-                placeholder="填写好友邀请码，TA 可获得 200 积分"
-                type="text"
-                value={inviteCode}
-              />
+              <LockKeyhole aria-hidden="true" size={16} />
+              <input autoComplete={registering ? "new-password" : "current-password"} id="login-password" minLength={8} onChange={(event) => setPassword(event.target.value)} placeholder="8-128 位密码" required type="password" value={password} />
             </span>
           </label>
 
@@ -297,49 +202,14 @@ export function LoginModal({ initialInviteCode, onClose, onLoginSuccess, open }:
 
           <button className="lq-modal-primary" disabled={loggingIn} type="submit">
             <ArrowRight aria-hidden="true" size={17} />
-            {loggingIn ? "登录中..." : "登录/注册"}
+            {loggingIn ? "处理中..." : registering ? "注册并登录" : "登录"}
+          </button>
+          <button className="lq-code-button" onClick={() => setRegistering((value) => !value)} type="button">
+            {registering ? "已有账号？去登录" : "没有账号？注册"}
           </button>
         </form>
 
       </section>
     </div>
   );
-}
-
-function normalizeInviteCode(value: string) {
-  return value.trim().toUpperCase();
-}
-
-function isValidPhone(value: string) {
-  return /^1[3-9]\d{9}$/.test(value.trim());
-}
-
-function getCodeButtonText({
-  codeCooldownSeconds,
-  hasSentCode,
-  sendingCode
-}: {
-  codeCooldownSeconds: number;
-  hasSentCode: boolean;
-  sendingCode: boolean;
-}) {
-  if (sendingCode) {
-    return "发送中...";
-  }
-
-  if (codeCooldownSeconds > 0) {
-    return `重新发送 ${codeCooldownSeconds}s`;
-  }
-
-  return hasSentCode ? "重新获取" : "获取验证码";
-}
-
-function readInviteCodeFromLocation() {
-  if (typeof window === "undefined") {
-    return "";
-  }
-
-  const params = new URLSearchParams(window.location.search);
-
-  return params.get("inviteCode") ?? params.get("invite") ?? "";
 }

@@ -1,5 +1,6 @@
 import { runAiTask } from "@/server/ai/ai-service";
 import { getAiTaskTimeoutMs } from "@/server/env";
+import { getAiTaskTotalTimeoutMs } from "@/server/env";
 
 declare global {
   // MVP in-process task runner. Future production deployments should replace this with a durable queue/Worker.
@@ -46,7 +47,9 @@ export function scheduleAiTaskRun(taskId: string, requestId: string) {
 }
 
 function getRunnerTimeoutMs() {
-  return Math.max(getAiTaskTimeoutMs() + 30_000, 2 * 60 * 1000);
+  const singleCallFloor = Math.max(getAiTaskTimeoutMs() + 30_000, 2 * 60 * 1000);
+
+  return Math.max(singleCallFloor, getAiTaskTotalTimeoutMs() + 30_000);
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {

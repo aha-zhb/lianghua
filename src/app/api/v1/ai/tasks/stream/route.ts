@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
-import { requireSessionUserId } from "@/server/auth/session";
+import { resolveGuestAiUser } from "@/server/auth/conversion-guest-service";
+import { getConversionGuestSessionCookie } from "@/server/auth/session";
 import { createAndStreamAiTask, type AiTaskStreamEvent } from "@/server/ai/ai-service";
 import { getAiPerfNow, logAiPerf, measureAiPerf } from "@/server/ai/ai-perf";
 import { ApiError, createRequestId, fail } from "@/server/http/api-response";
@@ -22,10 +23,10 @@ export async function POST(request: NextRequest) {
   const requestId = createRequestId();
   const routeStartedAt = getAiPerfNow();
   let userId: string;
+  let guestUserId: string | null = null;
   let input: Parameters<typeof createAndStreamAiTask>[1];
 
   try {
-    userId = await measureAiPerf("tasks.stream.auth", { requestId }, () => requireSessionUserId());
     const body = await measureAiPerf("tasks.stream.read_request", { requestId }, () => readJsonObject(request));
     input = {
       type: getStringField(body, "type"),
@@ -38,6 +39,9 @@ export async function POST(request: NextRequest) {
       inputFileId: getStringField(body, "inputFileId", false),
       clientRequestId: getStringField(body, "clientRequestId")
     };
+    const conversionUser = await measureAiPerf("tasks.stream.auth", { requestId }, () => resolveGuestAiUser(requestId));
+    userId = conversionUser.userId;
+    guestUserId = conversionUser.createdGuest ? conversionUser.userId : null;
     logAiPerf("tasks.stream.request_ready", {
       requestId,
       taskType: input.type,
@@ -135,7 +139,7 @@ export async function POST(request: NextRequest) {
     }
   });
 
-  return new Response(stream, {
+  const response = new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
@@ -143,6 +147,12 @@ export async function POST(request: NextRequest) {
       "X-Accel-Buffering": "no"
     }
   });
+
+  if (guestUserId) {
+    response.headers.append("Set-Cookie", getConversionGuestSessionCookie(guestUserId));
+  }
+
+  return response;
 }
 
 function normalizeStreamError(error: unknown) {

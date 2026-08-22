@@ -9,14 +9,16 @@ const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
 type SessionPayload = {
   userId: string;
+  kind?: "member" | "conversion_guest";
   issuedAt: number;
   expiresAt: number;
 };
 
-export function createSessionToken(userId: string) {
+export function createSessionToken(userId: string, kind: SessionPayload["kind"] = "member") {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = {
     userId,
+    kind,
     issuedAt: now,
     expiresAt: now + SESSION_MAX_AGE_SECONDS
   };
@@ -51,10 +53,18 @@ export function verifySessionToken(token: string | undefined) {
 }
 
 export async function getSessionUserId() {
-  const cookieStore = await cookies();
-  const session = verifySessionToken(cookieStore.get(SESSION_COOKIE)?.value);
+  const session = await getSession();
 
   return session?.userId ?? null;
+}
+
+export async function getSession() {
+  const cookieStore = await cookies();
+  return verifySessionToken(cookieStore.get(SESSION_COOKIE)?.value);
+}
+
+export function isConversionGuestSession(session: SessionPayload | null) {
+  return session?.kind === "conversion_guest";
 }
 
 export async function requireSessionUserId() {
@@ -77,6 +87,23 @@ export function setSessionCookie(response: NextResponse, userId: string) {
     path: "/",
     maxAge: SESSION_MAX_AGE_SECONDS
   });
+}
+
+export function setConversionGuestSessionCookie(response: NextResponse, userId: string) {
+  response.cookies.set({
+    name: SESSION_COOKIE,
+    value: createSessionToken(userId, "conversion_guest"),
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_MAX_AGE_SECONDS
+  });
+}
+
+export function getConversionGuestSessionCookie(userId: string) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  return `${SESSION_COOKIE}=${createSessionToken(userId, "conversion_guest")}; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax${secure}`;
 }
 
 export function clearSessionCookie(response: NextResponse) {

@@ -115,13 +115,15 @@ const CODE_ANALYSIS_REPORT_TITLES = {
 } as const;
 
 export async function runOpenAiCompatibleProvider(input: AiProviderInput, options: ProviderOptions): Promise<AiProviderResult> {
+  const startedAt = Date.now();
   const providerConfig = readProviderConfig(options);
-  const payload = buildChatCompletionPayload(input, providerConfig);
-  let completion = await requestChatCompletion(providerConfig, payload);
+  let payload = buildChatCompletionPayload(input, providerConfig);
+  let completion = await requestChatCompletion(providerConfig, payload, input.abortSignal);
   let parsed = parseCompletionContent(completion, input);
 
   if (parsed.scopeStatus === "out_of_scope" && hasTaskRelevantSignal(input)) {
-    completion = await requestChatCompletion(providerConfig, buildChatCompletionPayload(input, providerConfig, true));
+    payload = buildChatCompletionPayload(input, providerConfig, true);
+    completion = await requestChatCompletion(providerConfig, payload, input.abortSignal);
     parsed = parseCompletionContent(completion, input);
   }
 
@@ -140,7 +142,9 @@ export async function runOpenAiCompatibleProvider(input: AiProviderInput, option
     responseModel,
     tokenUsage,
     finishReason,
-    streamCompleted: null
+    streamCompleted: null,
+    durationMs: Date.now() - startedAt,
+    requestCharacters: JSON.stringify(payload).length
   });
 }
 
@@ -149,6 +153,7 @@ export async function runOpenAiCompatibleProviderStream(
   options: ProviderOptions,
   callbacks: AiProviderStreamCallbacks = {}
 ): Promise<AiProviderStreamResult> {
+  const startedAt = Date.now();
   const providerConfig = readProviderConfig(options);
   const payload = buildStreamingChatCompletionPayload(input, providerConfig);
   const stream = await requestChatCompletionStream(providerConfig, payload, input, callbacks);
@@ -165,7 +170,9 @@ export async function runOpenAiCompatibleProviderStream(
     responseModel: stream.model || providerConfig.model,
     tokenUsage: stream.tokenUsage,
     finishReason: stream.truncateReason === "timeout" ? "timeout" : stream.finishReason,
-    streamCompleted: stream.sawDoneSignal
+    streamCompleted: stream.sawDoneSignal,
+    durationMs: Date.now() - startedAt,
+    requestCharacters: JSON.stringify(payload).length
   }), input, providerConfig, stream, finalAnswerMarkdown);
 
   return {
@@ -267,10 +274,12 @@ export function buildStreamingChatCompletionPayload(input: AiProviderInput, prov
 }
 
 function getProviderThinkingOptions(config: Pick<ProviderConfig, "baseUrl" | "model">, input: AiProviderInput) {
+  const thinkingMode = input.config.thinkingMode;
+
   if (shouldUseMimoCompatibleParams(config)) {
     return {
       thinking: {
-        type: shouldEnableMimoThinking(input) ? "enabled" : "disabled"
+        type: thinkingMode
       }
     };
   }
@@ -278,20 +287,13 @@ function getProviderThinkingOptions(config: Pick<ProviderConfig, "baseUrl" | "mo
   if (shouldUseDeepSeekCompatibleParams(config)) {
     return {
       thinking: {
-        type: shouldEnableDeepSeekThinking(input) ? "enabled" : "disabled"
-      }
+        type: thinkingMode
+      },
+      ...(thinkingMode === "enabled" ? { reasoning_effort: input.config.thinkingEffort } : {})
     };
   }
 
   return {};
-}
-
-function shouldEnableMimoThinking(input: AiProviderInput) {
-  return input.task.type === "strategy_generation" || input.task.type === "code_analysis";
-}
-
-function shouldEnableDeepSeekThinking(input: AiProviderInput) {
-  return input.task.type === "strategy_generation" || input.task.type === "code_conversion" || input.task.type === "code_analysis";
 }
 
 function shouldExposeThinking(input: AiProviderInput) {
@@ -606,13 +608,18 @@ function getImageAttachments(input: AiProviderInput) {
   return (input.attachments ?? []).filter((attachment) => attachment.kind === "image");
 }
 
-async function requestChatCompletion(config: ProviderConfig, payload: Record<string, unknown>): Promise<ChatCompletionResponse> {
+async function requestChatCompletion(config: ProviderConfig, payload: Record<string, unknown>, abortSignal?: AbortSignal): Promise<ChatCompletionResponse> {
   let lastError: unknown = null;
   const attempts = Math.max(1, config.maxRetries + 1);
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), config.timeoutMs);
+    const abortForTask = () => controller.abort();
+    abortSignal?.addEventListener("abort", abortForTask, { once: true });
+    if (abortSignal?.aborted) {
+      controller.abort();
+    }
 
     try {
       const response = await fetch(createChatCompletionUrl(config.baseUrl), {
@@ -626,6 +633,7 @@ async function requestChatCompletion(config: ProviderConfig, payload: Record<str
       });
 
       clearTimeout(timeout);
+      abortSignal?.removeEventListener("abort", abortForTask);
 
       if (!response.ok) {
         throw apiErrorForProviderStatus(response.status);
@@ -640,6 +648,7 @@ async function requestChatCompletion(config: ProviderConfig, payload: Record<str
       return json as ChatCompletionResponse;
     } catch (error) {
       clearTimeout(timeout);
+      abortSignal?.removeEventListener("abort", abortForTask);
       lastError = error;
 
       if (!shouldRetryProviderError(error, attempt, attempts)) {
@@ -658,7 +667,19 @@ async function requestChatCompletionStream(
   callbacks: AiProviderStreamCallbacks
 ): Promise<StreamAccumulator> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), config.timeoutMs);
+  // 流式输出可能持续数分钟。这里约束的是“连续没有任何网络数据”的时间，
+  // 而不是整个生成时长；整体任务时限仍由 ai-service 的 abortSignal 控制。
+  let timeout = setTimeout(() => controller.abort(), config.timeoutMs);
+  const resetIdleTimeout = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => controller.abort(), config.timeoutMs);
+  };
+  resetIdleTimeout();
+  const abortForTask = () => controller.abort();
+  input.abortSignal?.addEventListener("abort", abortForTask, { once: true });
+  if (input.abortSignal?.aborted) {
+    controller.abort();
+  }
   const accumulator: StreamAccumulator = {
     model: config.model,
     tokenUsage: {
@@ -694,7 +715,7 @@ async function requestChatCompletionStream(
       throw new ApiError("AI_PROVIDER_BAD_RESPONSE", "AI 服务没有返回可读流", 502);
     }
 
-    await readProviderSseStream(response.body, input, accumulator, callbacks);
+    await readProviderSseStream(response.body, input, accumulator, callbacks, resetIdleTimeout);
 
     return accumulator;
   } catch (error) {
@@ -708,6 +729,7 @@ async function requestChatCompletionStream(
     throw normalized;
   } finally {
     clearTimeout(timeout);
+    input.abortSignal?.removeEventListener("abort", abortForTask);
   }
 }
 
@@ -715,7 +737,8 @@ async function readProviderSseStream(
   body: ReadableStream<Uint8Array>,
   input: AiProviderInput,
   accumulator: StreamAccumulator,
-  callbacks: AiProviderStreamCallbacks
+  callbacks: AiProviderStreamCallbacks,
+  onActivity: () => void
 ) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -728,6 +751,7 @@ async function readProviderSseStream(
       break;
     }
 
+    onActivity();
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split(/\r?\n/);
     buffer = lines.pop() ?? "";
@@ -1027,10 +1051,19 @@ function getMaxFinalAnswerChars(input: AiProviderInput) {
   return Math.max(12000, input.config.maxResultChars);
 }
 
-function getOutputTokenLimit(input: AiProviderInput, config: Pick<ProviderConfig, "modelMaxOutputTokens">) {
+export function getOutputTokenLimit(input: AiProviderInput, config: Pick<ProviderConfig, "modelMaxOutputTokens">) {
   const modelSafeLimit = Math.max(1, Math.floor(config.modelMaxOutputTokens * 0.75));
+  const configuredLimit = Math.min(input.config.maxOutputTokens, modelSafeLimit);
 
-  return Math.min(input.config.maxOutputTokens, modelSafeLimit);
+  if (input.task.type !== "code_conversion") {
+    return configuredLimit;
+  }
+
+  const sourceCharacters = input.task.inputCode?.length ?? 0;
+  const estimatedSourceTokens = Math.ceil(sourceCharacters / 3);
+  const conversionLimit = Math.min(24000, Math.max(8000, Math.ceil(estimatedSourceTokens * 1.8) + 2000));
+
+  return Math.min(configuredLimit, conversionLimit);
 }
 
 function getModelCallTrace(input: AiProviderInput, config: Pick<ProviderConfig, "provider" | "model" | "modelMaxOutputTokens" | "timeoutMs">, meta: {
@@ -1038,6 +1071,8 @@ function getModelCallTrace(input: AiProviderInput, config: Pick<ProviderConfig, 
   tokenUsage: AiProviderResult["tokenUsage"];
   finishReason?: string | null;
   streamCompleted?: boolean | null;
+  durationMs: number;
+  requestCharacters: number;
 }) {
   const effectiveMaxOutputTokens = getOutputTokenLimit(input, config);
   const finishReason = normalizeFinishReason(meta.finishReason);
@@ -1060,6 +1095,14 @@ function getModelCallTrace(input: AiProviderInput, config: Pick<ProviderConfig, 
     finish_reason: finishReason,
     finishReason,
     streamCompleted: meta.streamCompleted,
+    providerDurationMs: meta.durationMs,
+    requestCharacters: meta.requestCharacters,
+    inputCharacters: input.task.inputCode?.length ?? 0,
+    documentContextCharacters: input.apiDocumentContext.metadata.documentContextCharacterCount,
+    documentEstimatedTokens: input.apiDocumentContext.metadata.estimatedDocumentTokens,
+    retrievalDurationMs: input.apiDocumentContext.metadata.retrievalDurationMs,
+    thinkingMode: input.config.thinkingMode,
+    thinkingEffort: input.config.thinkingMode === "enabled" ? input.config.thinkingEffort : null,
     timeoutMs: config.timeoutMs,
     wasTruncated,
     integrityStatus: wasTruncated ? "physical_truncated" : "unchecked",
@@ -1324,6 +1367,8 @@ function applyModelTraceMetadata(
     tokenUsage: AiProviderResult["tokenUsage"];
     finishReason?: string | null;
     streamCompleted?: boolean | null;
+    durationMs: number;
+    requestCharacters: number;
   }
 ): AiProviderResult {
   const reportJson = isObject(result.reportJson) ? result.reportJson : {};

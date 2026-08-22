@@ -1,0 +1,8 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+*.log
+本地测试策略

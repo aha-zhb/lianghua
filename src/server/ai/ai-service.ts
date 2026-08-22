@@ -9,7 +9,7 @@ import { runAiProvider, runAiProviderStream } from "@/server/ai/ai-provider";
 import { resolveAiRuntimeConfig } from "@/server/ai/ai-runtime-config";
 import { getAiTaskProgress, setAiTaskProgress, type AiTaskProgressSnapshot, type AiTaskProgressUpdate } from "@/server/ai/ai-task-progress";
 import { getAiPerfNow, logAiPerf, measureAiPerf } from "@/server/ai/ai-perf";
-import { getAiModelMaxOutputTokens, getAiModelName, getAiProviderMode, getAiTaskTimeoutMs, getBetaVipConfig } from "@/server/env";
+import { getAiModelMaxOutputTokens, getAiModelName, getAiProviderMode, getAiTaskTimeoutMs, getAiTaskTotalTimeoutMs, getBetaVipConfig } from "@/server/env";
 import { getUploadedImageDataUrl, inferUploadedFileKind } from "@/server/files/file-service";
 import { getAiTaskBillingForUserAt, type AiTaskBilling } from "@/server/memberships/beta-membership-service";
 import type { AiProviderAttachment, AiProviderResult, AiProviderStreamDelta } from "@/server/ai/providers/types";
@@ -26,6 +26,7 @@ import {
   withRepairReportMetadata,
   type AiOutputIntegrityDecision
 } from "@/server/ai/output-integrity";
+import { assessConversionQuality, type ConversionQualityReport } from "@/server/ai/conversion-quality";
 import { getSingleTaskConversationConflict } from "@/server/ai/single-task-conversation";
 import { getStrategyExplanationMode } from "@/server/ai/strategy-explanation-intent";
 import {
@@ -55,6 +56,11 @@ type IncompleteOutputErrorMetadata = {
   decision: AiOutputIntegrityDecision;
   result?: AiProviderResult | null;
   repairedFromReason?: string | null;
+};
+
+type ConversionQualityErrorMetadata = {
+  result: AiProviderResult;
+  report: ConversionQualityReport;
 };
 
 type ListAiConversationsRequest = {
@@ -500,6 +506,13 @@ export async function runAiTask(taskId: string, requestId: string) {
       }
     });
     const providerDiagnostics = getAiProviderDiagnostics();
+    await recordAiTaskProgress(runningProviderTask, {
+      phase: "processing",
+      progressPercent: 50,
+      statusMessage: runningProviderTask.type === "code_conversion"
+        ? "转换计划已确定，正在调用 AI 生成目标平台代码。"
+        : "处理计划已确定，正在调用 AI 模型。"
+    });
     await appendRunEvent(runningProviderTask, {
       type: "call_model",
       status: "running",
@@ -526,7 +539,10 @@ export async function runAiTask(taskId: string, requestId: string) {
           conversationContext,
           undefined,
           providerAttachments,
-          referenceStrategyCode ?? undefined
+          referenceStrategyCode ?? undefined,
+          async (progress) => {
+            await recordAiTaskProgress(runningProviderTask, progress);
+          }
         );
         completedProviderResult = providerStream.result;
         providerFinalAnswerMarkdown = providerStream.finalAnswerMarkdown;
@@ -591,6 +607,7 @@ export async function runAiTask(taskId: string, requestId: string) {
       attachments: providerAttachments,
       result: providerResult
     });
+    providerResult = await validateConversionQualityForDelivery(runningProviderTask, providerResult, providerFinalAnswerMarkdown);
     const repairedFinalMarkdown = readRecord(providerResult.reportJson)?.finalAnswerMarkdown;
     providerFinalAnswerMarkdown = typeof repairedFinalMarkdown === "string" ? repairedFinalMarkdown : providerFinalAnswerMarkdown;
 
@@ -881,6 +898,9 @@ async function runAiTaskStreaming(
     throw new ApiError("IDEMPOTENCY_CONFLICT", "AI 任务正在处理中，请等待当前任务完成。", 409);
   }
 
+  const taskAbortController = new AbortController();
+  const taskDeadline = setTimeout(() => taskAbortController.abort(), getAiTaskTotalTimeoutMs());
+
   try {
     const now = new Date().toISOString();
     const taskToRun = task;
@@ -1019,7 +1039,11 @@ async function runAiTaskStreaming(
           }
         },
         providerAttachments,
-        referenceStrategyCode ?? undefined
+        referenceStrategyCode ?? undefined,
+        async (progress) => {
+          await recordAiTaskProgress(runningTask, progress);
+        },
+        taskAbortController.signal
       ));
       completedProviderStream = providerStream;
     } catch (error) {
@@ -1074,6 +1098,10 @@ async function runAiTaskStreaming(
       stream: providerStream,
       emit
     });
+    providerStream = {
+      ...providerStream,
+      result: await validateConversionQualityForDelivery(runningTask, providerStream.result, providerStream.finalAnswerMarkdown)
+    };
 
     await appendRunEvent(runningTask, {
       type: "stream_output",
@@ -1248,6 +1276,8 @@ async function runAiTaskStreaming(
 
     await refundConfirmedAiTaskCost(latestTask, requestId);
     throw apiError;
+  } finally {
+    clearTimeout(taskDeadline);
   }
 }
 
@@ -1414,6 +1444,50 @@ async function repairProviderStreamIfNeeded(input: {
   };
 }
 
+async function validateConversionQualityForDelivery(
+  task: AiTask,
+  result: AiProviderResult,
+  finalAnswerMarkdown?: string | null
+): Promise<AiProviderResult> {
+  if (task.type !== "code_conversion") {
+    return result;
+  }
+
+  const quality = await assessConversionQuality({
+    sourcePlatform: task.sourcePlatform,
+    targetPlatform: task.targetPlatform,
+    sourceCode: task.inputCode ?? "",
+    generatedCode: result.generatedCode,
+    finalAnswerMarkdown,
+    prompt: task.prompt
+  });
+  const reportJson = {
+    ...(readRecord(result.reportJson) ?? {}),
+    conversionQuality: quality
+  };
+  const enrichedResult = { ...result, reportJson };
+  const blocking = quality.status === "block";
+
+  await appendRunEvent(task, {
+    type: "validate_result",
+    status: blocking ? "failed" : "completed",
+    title: blocking ? "转换质量检查未通过" : "转换质量检查完成",
+    summary: blocking
+      ? quality.issues.filter((issue) => issue.severity === "block").slice(0, 2).map((issue) => issue.message).join("；")
+      : quality.status === "warn" ? "代码已生成，但仍有需要人工确认的兼容性提示。" : "已通过代码完整性、平台规则和 Python 编译检查。",
+    progressPercent: blocking ? 96 : 95,
+    detailJson: { conversionQuality: quality }
+  });
+
+  if (blocking) {
+    const error = new ApiError("AI_TASK_FAILED", "转换结果未通过质量检查，积分已退回。请根据失败原因调整后重试。", 502);
+    Object.assign(error, { conversionQuality: { result: enrichedResult, report: quality } satisfies ConversionQualityErrorMetadata });
+    throw error;
+  }
+
+  return enrichedResult;
+}
+
 function buildAutoRepairTask(task: AiTask, partialDraft: string, decision: AiOutputIntegrityDecision): AiTask {
   const config = getAiTaskConfig(task.type);
 
@@ -1506,7 +1580,8 @@ async function createFailedDiagnosticResultIfNeeded(
   }
 
   const incomplete = readIncompleteOutputMetadata(error);
-  const providerResult = incomplete?.result ?? null;
+  const qualityFailure = readConversionQualityErrorMetadata(error);
+  const providerResult = incomplete?.result ?? qualityFailure?.result ?? null;
   const sourceReport = readRecord(providerResult?.reportJson) ?? {};
   const diagnostics = getAiProviderDiagnostics();
   const provider = readString(sourceReport.provider) || diagnostics.provider;
@@ -1558,13 +1633,14 @@ async function createFailedDiagnosticResultIfNeeded(
     truncated: wasTruncated,
     partial: wasTruncated,
     truncateReason,
-    integrityStatus: wasTruncated ? "physical_truncated" : "failed",
+    integrityStatus: qualityFailure ? "quality_failed" : wasTruncated ? "physical_truncated" : "failed",
     repairAttempted: Boolean(incomplete),
     repairSucceeded: false,
     repairedFromReason: incomplete?.repairedFromReason || readString(sourceReport.repairedFromReason) || null,
     refundApplied: true,
     errorCode: error.code,
-    integrityReport: incomplete?.decision.report ?? sourceReport.integrityReport ?? null
+    integrityReport: incomplete?.decision.report ?? sourceReport.integrityReport ?? null,
+    conversionQuality: qualityFailure?.report ?? sourceReport.conversionQuality ?? null
   };
 
   return repository.createAiTaskResult({
@@ -1597,6 +1673,17 @@ function readIncompleteOutputMetadata(error: unknown): IncompleteOutputErrorMeta
     result: record.result ?? null,
     repairedFromReason: record.repairedFromReason ?? null
   } : null;
+}
+
+function readConversionQualityErrorMetadata(error: unknown): ConversionQualityErrorMetadata | null {
+  const value = (error as { conversionQuality?: unknown })?.conversionQuality;
+
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const record = value as Partial<ConversionQualityErrorMetadata>;
+  return record.result && record.report ? { result: record.result, report: record.report } : null;
 }
 
 export async function getAiTaskForUser(userId: string, taskId: string) {
@@ -2433,10 +2520,30 @@ async function resolveInputFile(
   const uploadedFile = await getRepository().findUploadedFileById(input.inputFileId);
 
   if (!uploadedFile) {
+    // 本地 mock 服务重启会清空上传记录，但浏览器可能仍保留已解析的源码。
+    // 源码存在时可安全降级为直接使用该源码，避免旧文件 ID 阻断转换任务。
+    if (input.inputCode) {
+      return {
+        ...input,
+        inputFileId: null,
+        inputFileName: null
+      };
+    }
+
     throw new ApiError("NOT_FOUND", "上传文件不存在", 404);
   }
 
   if (uploadedFile.userId !== userId) {
+    // 游客会话在本地 mock 服务重启后会重新建立账户，而页面仍保留原文件 ID。
+    // 仅在客户端已随请求提交源码时降级，不读取或关联不属于当前用户的文件内容。
+    if (input.inputCode) {
+      return {
+        ...input,
+        inputFileId: null,
+        inputFileName: null
+      };
+    }
+
     throw new ApiError("FORBIDDEN", "无权使用该上传文件", 403);
   }
 

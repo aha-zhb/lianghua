@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { loginWithSmsCode } from "@/server/auth/auth-service";
+import { loginWithPassword, loginWithSmsCode } from "@/server/auth/auth-service";
 import { setSessionCookie } from "@/server/auth/session";
 import { ok, withApiHandler } from "@/server/http/api-response";
 import { getClientIp, getStringField, readJsonObject } from "@/server/http/request";
@@ -10,7 +10,8 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest) {
   return withApiHandler(async (requestId) => {
     const body = await readJsonObject(request);
-    const data = await loginWithSmsCode({
+    const password = getStringField(body, "password", false);
+    const data = password ? await loginWithPassword({ phone: getStringField(body, "phone"), password }) : await loginWithSmsCode({
       phone: getStringField(body, "phone"),
       code: getStringField(body, "code"),
       inviteCode: getStringField(body, "inviteCode", false),

@@ -11,6 +11,9 @@ export type AiTaskConfig = {
   outOfScopeResponse: string;
   maxOutputTokens: number;
   maxResultChars: number;
+  thinkingMode: "enabled" | "disabled";
+  thinkingEffort: "high" | "max";
+  deepseekModelOverride?: string;
   skillVersion: string;
 };
 
@@ -26,6 +29,8 @@ export const AI_TASK_CONFIGS: Record<AiTaskType, AiTaskConfig> = {
       "当前模块仅支持 PTrade、聚宽 JoinQuant、QMT 的量化策略生成与策略修改。请描述交易逻辑、选股条件、调仓规则，或粘贴已有策略代码并说明希望修改什么。",
     maxOutputTokens: 80000,
     maxResultChars: 300000,
+    thinkingMode: "enabled",
+    thinkingEffort: "high",
     skillVersion: "strategy-generation-v2"
   },
   code_analysis: {
@@ -39,6 +44,8 @@ export const AI_TASK_CONFIGS: Record<AiTaskType, AiTaskConfig> = {
       "当前模块仅支持 PTrade、聚宽 JoinQuant、QMT 的量化策略代码翻译与解析。请粘贴策略代码，或补充需要分析的交易逻辑、指标和风控规则。",
     maxOutputTokens: 80000,
     maxResultChars: 60000,
+    thinkingMode: "enabled",
+    thinkingEffort: "high",
     skillVersion: "code-analysis-v3"
   },
   code_conversion: {
@@ -52,6 +59,10 @@ export const AI_TASK_CONFIGS: Record<AiTaskType, AiTaskConfig> = {
       "当前模块仅支持 PTrade、聚宽 JoinQuant、QMT 之间的量化策略平台代码转换。请选择源平台和目标平台，并提交需要转换的策略代码。",
     maxOutputTokens: 80000,
     maxResultChars: 300000,
+    // 平台转换优先走快速、确定性的非思考模式；复杂失败由质量门禁和定向修复兜底。
+    thinkingMode: "disabled",
+    thinkingEffort: "high",
+    deepseekModelOverride: "deepseek-v4-flash",
     skillVersion: "code-conversion-v2"
   }
 };

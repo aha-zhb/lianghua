@@ -307,6 +307,7 @@ export class MockLightQuantRepository implements LightQuantRepository {
     const user: User = {
       id: randomUUID(),
       status: "active",
+      passwordHash: input.passwordHash ?? null,
       ...input
     };
 

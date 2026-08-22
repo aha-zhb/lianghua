@@ -1,0 +1,11 @@
+lq.mxskill.xyz {
+  request_body {
+    max_size 10MB
+  }
+
+  reverse_proxy app:3010 {
+    transport http {
+      read_timeout 960s
+    }
+  }
+}

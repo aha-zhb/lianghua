@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
-import { requireSessionUserId } from "@/server/auth/session";
+import { resolveGuestAiUser } from "@/server/auth/conversion-guest-service";
+import { requireSessionUserId, setConversionGuestSessionCookie } from "@/server/auth/session";
 import { createAiTask, listAiTasksForUser } from "@/server/ai/ai-service";
 import { scheduleAiTaskRun } from "@/server/ai/ai-task-runner";
 import { ok, withApiHandler } from "@/server/http/api-response";
@@ -10,12 +11,13 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   return withApiHandler(async (requestId) => {
-    const userId = await requireSessionUserId();
     const body = await readJsonObject(request);
+    const taskType = getStringField(body, "type");
+    const conversionUser = await resolveGuestAiUser(requestId);
     const data = await createAiTask(
-      userId,
+      conversionUser.userId,
       {
-        type: getStringField(body, "type"),
+        type: taskType,
         conversationId: getStringField(body, "conversationId", false),
         messageContent: getStringField(body, "messageContent", false),
         sourcePlatform: getStringField(body, "sourcePlatform", false),
@@ -32,9 +34,13 @@ export async function POST(request: NextRequest) {
       scheduleAiTaskRun(data.task.id, requestId);
     }
 
-    return ok(data, requestId, {
+    const response = ok(data, requestId, {
       status: data.result ? 200 : 202
     });
+    if (conversionUser.createdGuest) {
+      setConversionGuestSessionCookie(response, conversionUser.userId);
+    }
+    return response;
   });
 }
 

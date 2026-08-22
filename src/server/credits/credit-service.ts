@@ -5,7 +5,9 @@ import { getRepository } from "@/server/repositories";
 import type { CreditLedgerFilters } from "@/server/repositories/types";
 
 const SIGNUP_BONUS_POINTS = 300;
+const GUEST_AI_TRIAL_POINTS = 350;
 export const INVITE_BONUS_POINTS = 200;
+export function isUnlimitedAiCreditsEnabled() { return process.env.LIGHTQUANT_UNLIMITED_AI_CREDITS !== "false"; }
 
 export type CreditLedgerResponseItem = {
   id: string;
@@ -44,6 +46,25 @@ export async function ensureSignupBonus(userId: string, requestId: string) {
     sourceId: userId,
     idempotencyKey: `signup_bonus:${userId}`,
     remark: "新用户注册赠送 300 基础积分",
+    createdAt: now
+  });
+}
+
+export async function ensureGuestAiTrial(userId: string, requestId: string) {
+  const now = new Date().toISOString();
+  const repository = getRepository();
+
+  return repository.applyCreditLedger({
+    userId,
+    requestId,
+    scene: "guest_ai_trial",
+    type: "bonus",
+    direction: "in",
+    amount: GUEST_AI_TRIAL_POINTS,
+    sourceType: "guest_ai",
+    sourceId: userId,
+    idempotencyKey: `guest_ai_trial:${userId}`,
+    remark: "游客 AI 功能试用积分",
     createdAt: now
   });
 }
@@ -90,6 +111,7 @@ export async function applyRechargeCredit(order: RechargeOrder, requestId: strin
 }
 
 export async function reserveCredits(input: { userId: string; taskId: string; amount: number }) {
+  if (isUnlimitedAiCreditsEnabled()) return { reservation: null, duplicated: false };
   const startedAt = getAiPerfNow();
   if (!Number.isInteger(input.amount) || input.amount <= 0) {
     throw new ApiError("VALIDATION_ERROR", "积分预占金额不正确", 400);
@@ -128,6 +150,7 @@ export async function reserveCredits(input: { userId: string; taskId: string; am
 }
 
 export async function confirmReservation(task: AiTask, requestId: string) {
+  if (isUnlimitedAiCreditsEnabled()) return { account: await getRepository().ensureCreditAccount(task.userId, new Date().toISOString()), ledger: null, reservation: null };
   const repository = getRepository();
   const reservation = await repository.findCreditReservationByTaskId(task.id);
 

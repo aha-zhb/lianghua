@@ -3,6 +3,7 @@ export type UserStatus = "active" | "disabled";
 export type User = {
   id: string;
   phone: string;
+  passwordHash: string | null;
   displayName: string;
   inviteCode: string;
   referredBy: string | null;

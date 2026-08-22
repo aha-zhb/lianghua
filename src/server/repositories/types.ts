@@ -96,6 +96,7 @@ export type AiRunEventListOptions = {
 
 export type CreateSmsCodeInput = {
   phone: string;
+  passwordHash?: string | null;
   scene: SmsScene;
   codeHash: string | null;
   mockCode: string | null;
@@ -112,6 +113,7 @@ export type SmsCodeFailureUpdateInput = {
 
 export type CreateUserInput = {
   phone: string;
+  passwordHash?: string | null;
   displayName: string;
   inviteCode: string;
   referredBy: string | null;

@@ -5,10 +5,10 @@ export function getAiPerfNow() {
 }
 
 export function logAiPerf(event: string, details: AiPerfDetails = {}) {
-  console.info("[ai-perf]", {
+  console.info("[ai-perf]", JSON.stringify({
     event,
     ...sanitizeAiPerfDetails(details)
-  });
+  }));
 }
 
 export async function measureAiPerf<T>(
@@ -33,9 +33,10 @@ function sanitizeAiPerfDetails(details: AiPerfDetails) {
 
   for (const [key, value] of Object.entries(details)) {
     const normalized = key.toLowerCase();
+    const numericMetric = typeof value === "number" && /(chars|characters|tokens|count|ms|bytes)$/.test(normalized);
 
     if (
-      normalized.includes("prompt") ||
+      (!numericMetric && normalized.includes("prompt")) ||
       normalized.includes("inputcode") ||
       normalized.includes("apikey") ||
       normalized.includes("secret") ||

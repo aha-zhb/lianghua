@@ -302,6 +302,12 @@ export function getAiTaskTimeoutMs() {
   return Number.isFinite(value) && value > 0 ? value : 300000;
 }
 
+export function getAiTaskTotalTimeoutMs() {
+  const value = Number(process.env.AI_TASK_TOTAL_TIMEOUT_MS ?? "900000");
+
+  return Number.isFinite(value) && value > 0 ? value : 900000;
+}
+
 function inferAiModelMaxOutputTokens(provider: AiProviderMode, model: string) {
   const normalized = model.toLowerCase();
   const explicitDefault = 131072;

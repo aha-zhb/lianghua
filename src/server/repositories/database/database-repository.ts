@@ -290,6 +290,7 @@ export class DatabaseLightQuantRepository implements LightQuantRepository {
       const user = await this.db.user.create({
         data: {
           phone: input.phone,
+          passwordHash: input.passwordHash ?? null,
           displayName: input.displayName,
           inviteCode: input.inviteCode,
           referredBy: input.referredBy,
@@ -2777,6 +2778,7 @@ function toIso(value: Date) {
 function toUser(user: {
   id: string;
   phone: string;
+  passwordHash: string | null;
   displayName: string;
   inviteCode: string;
   referredBy: string | null;
@@ -2787,6 +2789,7 @@ function toUser(user: {
   return {
     id: user.id,
     phone: user.phone,
+    passwordHash: user.passwordHash,
     displayName: user.displayName,
     inviteCode: user.inviteCode,
     referredBy: user.referredBy,

@@ -1,5 +1,6 @@
 import type { AiTask } from "@/server/domain";
 import { validateGeneratedCodeArtifact } from "@/server/ai/code-artifact";
+import { validatePythonCompilation, type PythonCompileReport } from "@/server/ai/python-compile-validation";
 
 export type ConversionQualityIssueSeverity = "block" | "warn";
 
@@ -13,6 +14,7 @@ export type ConversionQualityReport = {
   status: "pass" | "warn" | "block";
   issues: ConversionQualityIssue[];
   checked: string[];
+  pythonCompile?: PythonCompileReport;
 };
 
 export type ConversionQualityInput = {
@@ -23,6 +25,24 @@ export type ConversionQualityInput = {
   finalAnswerMarkdown?: string | null;
   prompt?: string | null;
 };
+
+export async function assessConversionQuality(input: ConversionQualityInput): Promise<ConversionQualityReport> {
+  const report = inspectConversionQuality(input);
+  const pythonCompile = await validatePythonCompilation(input.generatedCode ?? "");
+  report.pythonCompile = pythonCompile;
+  report.checked.push("isolated Python py_compile");
+
+  if (pythonCompile.status === "fail") {
+    report.issues.push({ id: "python_py_compile_failed", severity: "block", message: pythonCompile.error || "Python 编译检查失败。" });
+  } else if (pythonCompile.status === "unavailable") {
+    report.issues.push({ id: "python_py_compile_unavailable", severity: "warn", message: pythonCompile.error || "Python 编译环境不可用，未完成编译检查。" });
+  }
+
+  report.status = report.issues.some((issue) => issue.severity === "block")
+    ? "block"
+    : report.issues.some((issue) => issue.severity === "warn") ? "warn" : "pass";
+  return report;
+}
 
 const JOINQUANT_ONLY_API_PATTERNS = [
   ["joinquant_get_call_auction", /\bget_call_auction\s*\(/, "输出仍包含 JoinQuant get_call_auction，PTrade 没有直接等价接口。"],
@@ -36,6 +56,18 @@ const PTRADE_WRONG_API_PATTERNS = [
   ["ptrade_set_commission_joinquant_args", /\bset_commission\s*\([^)]*\b(?:per_trade|min_trade)\s*=/, "PTrade set_commission 疑似使用了 JoinQuant 风格参数。"],
   ["ptrade_fundamentals_joinquant_signature", /\bget_fundamentals\s*\(\s*query\s*\(/, "PTrade get_fundamentals 疑似直接使用了 JoinQuant query 对象签名。"],
   ["ptrade_joinquant_valuation_fields", /\bvaluation\.(?:market_cap|circulating_market_cap)\b|['\"](?:market_cap|circulating_market_cap)['\"]/, "PTrade valuation 字段仍直接使用 JoinQuant 字段名，应映射为目标平台字段。"]
+] as const;
+
+const PTRADE_FOREIGN_RUNTIME_PATTERNS = [
+  ["ptrade_qmt_passorder", /\bpassorder\s*\(/, "PTrade 输出仍包含 QMT passorder，下单运行时未完成迁移。"],
+  ["ptrade_qmt_contextinfo", /\bContextInfo\b|\bdef\s+(?:init|handlebar)\s*\(\s*C\s*\)/, "PTrade 输出仍包含 QMT 内置 Python 生命周期。"],
+  ["ptrade_xtquant_runtime", /\b(?:xtdata|xttrader|XtQuantTrader)\b|\bfrom\s+xtquant\b/, "PTrade 输出仍包含 XtQuant 运行时依赖。"]
+] as const;
+
+const QMT_JOINQUANT_RESIDUAL_PATTERNS = [
+  ["qmt_joinquant_auction", /\bget_call_auction\s*\(/, "QMT 输出仍包含 JoinQuant 集合竞价接口。"],
+  ["qmt_joinquant_current_data", /\bget_current_data\s*\(/, "QMT 输出仍包含 JoinQuant get_current_data 接口。"],
+  ["qmt_joinquant_market_order_style", /\bMarketOrderStyle\s*\(/, "QMT 输出仍包含 JoinQuant 下单样式对象。"]
 ] as const;
 
 const AUCTION_SUBJECT_MARKER = /集合竞价|竞价|call auction|auction/i;
@@ -88,6 +120,8 @@ export function inspectConversionQuality(input: ConversionQualityInput): Convers
 
     checked.add("PTrade high-confidence API misuse patterns");
     pushPatternIssues(issues, generatedCode, PTRADE_WRONG_API_PATTERNS, "block");
+    checked.add("PTrade foreign runtime residuals");
+    pushPatternIssues(issues, generatedCode, PTRADE_FOREIGN_RUNTIME_PATTERNS, "block");
     pushJoinQuantFundamentalsVariableIssue(issues, generatedCode);
 
     if (/\bget_call_auction\s*\(/.test(input.sourceCode)) {
@@ -104,6 +138,8 @@ export function inspectConversionQuality(input: ConversionQualityInput): Convers
   }
 
   if (targetPlatform === "qmt") {
+    checked.add("QMT JoinQuant API residuals");
+    pushPatternIssues(issues, generatedCode, QMT_JOINQUANT_RESIDUAL_PATTERNS, "block");
     checked.add("QMT runtime mode boundary");
     const hasBuiltinRuntime = QMT_BUILTIN_MARKER.test(generatedCode);
     const hasXtQuantRuntime = QMT_XTQUANT_MARKER.test(generatedCode);

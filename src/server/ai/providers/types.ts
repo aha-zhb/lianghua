@@ -40,4 +40,5 @@ export type AiProviderInput = {
   attachments?: AiProviderAttachment[];
   apiDocumentContext: ApiDocumentContext;
   progressReporter?: (update: AiTaskProgressUpdate) => void | Promise<void>;
+  abortSignal?: AbortSignal;
 };

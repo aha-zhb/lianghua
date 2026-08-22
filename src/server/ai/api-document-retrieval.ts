@@ -224,6 +224,8 @@ const CONTEXT_INTRO = [
 
 const GLOBAL_CACHE_KEY = Symbol.for("lightquant.api-document-knowledge-base");
 const globalCache = globalThis as typeof globalThis & { [GLOBAL_CACHE_KEY]?: Promise<KnowledgeBase> };
+const CONVERSION_DOCUMENT_MIN_CHARACTERS = 8_000;
+const CONVERSION_DOCUMENT_MAX_CHARACTERS = 12_000;
 
 export class ApiDocumentKnowledgeBaseError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -289,13 +291,17 @@ export async function retrieveApiDocumentContext(input: ApiDocumentRetrievalInpu
     platforms.length,
     input.task.type
   );
-  const formatted = formatRecords(deduplicated, effectiveDocumentBudget);
+  const contextPrefix = `${CONTEXT_INTRO}\n\n`;
+  const formatted = formatRecords(
+    deduplicated,
+    Math.max(0, effectiveDocumentBudget - contextPrefix.length)
+  );
   const matchedSymbols = new Set(deduplicated.map((record) => record.symbolId).filter(Boolean));
   const matchedChunks = new Set(deduplicated.map((record) => record.chunkId).filter(Boolean));
   const includedApiNames = unique(deduplicated
     .filter((record) => record.direct && record.apiName)
     .map((record) => record.apiName as string));
-  const text = `${CONTEXT_INTRO}\n\n${formatted.text || "未检索到可注入的相关文档摘录；不得因此推断平台不支持相关能力。"}`;
+  const text = `${contextPrefix}${formatted.text || "未检索到可注入的相关文档摘录；不得因此推断平台不支持相关能力。"}`;
   const metadata: ApiDocumentRetrievalMetadata = {
     taskId: input.task.id,
     taskType: input.task.type,
@@ -359,7 +365,14 @@ function calculateEffectiveDocumentBudget(
   const capabilityFactor = Math.min(0.05, capabilityCount * 0.006);
   const platformFactor = Math.min(0.05, Math.max(0, platformCount - 1) * 0.05);
   const complexityBudget = Math.floor(maxInputCharacters * (taskFactor + apiFactor + capabilityFactor + platformFactor));
-  return Math.max(0, Math.min(remainingBudget, complexityBudget));
+  const taskBudget = taskType === "code_conversion"
+    ? Math.min(
+        CONVERSION_DOCUMENT_MAX_CHARACTERS,
+        CONVERSION_DOCUMENT_MIN_CHARACTERS + detectedApiCount * 160
+      )
+    : complexityBudget;
+
+  return Math.max(0, Math.min(remainingBudget, complexityBudget, taskBudget));
 }
 
 async function loadKnowledgeBase(): Promise<KnowledgeBase> {
@@ -717,21 +730,18 @@ function recordFromChunk(chunk: ChunkRecord, direct: boolean, capability: Capabi
 function formatRecords(records: RetrievalRecord[], budget: number) {
   const sorted = [...records].sort((a, b) => Number(b.direct) - Number(a.direct) || b.score - a.score || a.key.localeCompare(b.key));
   const minimumBlocks = sorted.map(formatMinimumRecord);
-  const directMinimumLength = sorted.reduce((total, record, index) => total + (record.direct ? minimumBlocks[index].length + 2 : 0), 0);
   const sections = new Map<string, string[]>();
-  let remaining = Math.max(0, budget - CONTEXT_INTRO.length - directMinimumLength);
-  let compressed = directMinimumLength + CONTEXT_INTRO.length > budget;
+  let remaining = Math.max(0, budget - CONTEXT_INTRO.length);
+  let compressed = false;
 
   for (let index = 0; index < sorted.length; index += 1) {
     const record = sorted[index];
     let block = minimumBlocks[index];
-    if (!record.direct) {
-      if (block.length + 2 > remaining) {
-        compressed = true;
-        continue;
-      }
-      remaining -= block.length + 2;
+    if (block.length + 2 > remaining) {
+      compressed = true;
+      continue;
     }
+    remaining -= block.length + 2;
     if (record.detail) {
       const detail = `\n正文摘录：\n${record.detail.trim()}`;
       if (detail.length <= remaining) {

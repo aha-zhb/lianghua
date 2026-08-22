@@ -56,6 +56,13 @@ async function main() {
   assert.ok(result.generatedCode?.includes("def initialize"), "merged output should retain the complete source scope");
   assert.ok(result.generatedCode?.includes("def after_trading_end"), "merged output should include the final chunk");
   assert.ok(Array.isArray(report.internalDiagnostics), "cross-chunk diagnostics should stay in internalDiagnostics");
+  assert.ok(Array.isArray(report.chunkMetrics), "chunked conversion should persist per-chunk performance metrics");
+  assert.equal((report.chunkMetrics as Array<Record<string, unknown>>).length, callCount, "every chunk should have one performance metric");
+  assert.equal(
+    (report.chunkMetrics as Array<Record<string, unknown>>).every((metric) => typeof metric.providerDurationMs === "number" && typeof metric.totalTokens === "number"),
+    true,
+    "chunk metrics should include duration and token usage"
+  );
   assert.equal("manualReviewItems" in report, false, "merged report should not expose manualReviewItems");
   assert.ok(!result.migrationNotes?.includes("函数在后文定义"), "ordinary cross-chunk references must not become user notes");
   assert.match(result.migrationNotes ?? "", /passorder.*提交委托.*不等同成交/);

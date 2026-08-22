@@ -29,11 +29,13 @@ import { AssistantThinkingMessage, type AssistantThinkingStatus } from "@/compon
 import { MessageAttachmentList, WorkbenchFileUploadStatus } from "@/components/ai/AttachmentPreviewCard";
 import { WorkbenchShell } from "@/components/ai/WorkbenchShell";
 import { WorkbenchTaskStatusBadge } from "@/components/ai/WorkbenchTaskStatusBadge";
+import { AiTaskProgressPanel } from "@/components/ai/AiTaskProgressPanel";
 import {
   canCopyConversionTab,
   ConversionCodePreview,
   ConversionFailureState,
   ConversionNotesPreview,
+  ConversionQualityNotice,
   getConversionCopyContent,
   getConversionFailureInfo
 } from "@/components/ai/ConversionResultPanel";
@@ -137,7 +139,7 @@ type ThinkingMessageState = {
 
 const conversionTabs = ["目标平台代码", "迁移说明"] as const;
 const AI_TASK_POLL_INTERVAL_MS = 3000;
-const AI_TASK_POLL_TIMEOUT_MS = 5 * 60 * 1000;
+const AI_TASK_POLL_TIMEOUT_MS = 15 * 60 * 1000;
 const DRAFT_CONVERSATION_KEY = "__draft_strategy_conversation__";
 const STRATEGY_THREAD_BOTTOM_THRESHOLD_PX = 100;
 const STRATEGY_COMPOSER_MIN_HEIGHT_PX = 56;
@@ -1226,9 +1228,8 @@ function ConvertModeContent() {
   const activeConversionTaskStatus = taskData?.task.status ?? null;
   const activeConversionTaskRunning = activeConversionTaskStatus === "PENDING" || activeConversionTaskStatus === "RUNNING";
   const conversionLoading = loading || activeConversionTaskRunning;
-  const conversionCompleted = activeConversionTaskStatus === "SUCCEEDED";
   const conversionTerminalRetryable = activeConversionTaskStatus === "FAILED" || activeConversionTaskStatus === "CANCELLED";
-  const conversionInputLocked = conversionLoading || conversionCompleted;
+  const conversionInputLocked = conversionLoading;
   const elapsedSeconds = useStableElapsedSeconds(conversionLoading, {
     task: taskData?.task ?? null,
     taskId: taskData?.task.id ?? null,
@@ -1659,7 +1660,6 @@ function ConvertModeContent() {
   const taskStatus = conversionTaskStatus ?? (conversionLoading ? "RUNNING" : null);
   const canCancelTask = Boolean(taskData?.task.id && (taskStatus === "PENDING" || taskStatus === "RUNNING"));
   const conversionSubmitDisabled = conversionLoading ||
-    conversionCompleted ||
     uploading ||
     Boolean(inputTooLargeMessage) ||
     !finalInputText ||
@@ -1805,6 +1805,7 @@ function ConvertModeContent() {
                 <Info aria-hidden="true" className="lq-conversion-note-dot" size={16} strokeWidth={2} />
                 <span className="lq-conversion-note-copy">代码转换后，实际运行效果可能因平台差异而有所不同。如遇问题，可使用策略生成功能进一步优化。</span>
               </div>
+              {!conversionLoading && !conversionFailureInfo.failed ? <ConversionQualityNotice reportJson={resultForDisplay?.reportJson} /> : null}
               <div
                 className={`lq-code-preview app-scrollbar ${conversionFailureInfo.failed ? "is-failure" : isCodeConversionCodeTab(activeTab) ? "is-code-tab" : "is-text-tab"}`}
                 onScroll={handleConversionPreviewScroll}
@@ -1824,6 +1825,18 @@ function ConvertModeContent() {
                       </div>
                     ) : null}
                   </div>
+                ) : conversionLoading ? (
+                  <AiTaskProgressPanel
+                    elapsedSeconds={elapsedSeconds}
+                    events={taskData?.events ?? taskData?.task.events}
+                    inputChars={finalTotalInputChars}
+                    progress={taskData?.task.progress}
+                    showInputChars
+                    status={taskStatus}
+                    taskId={taskData?.task.id}
+                    taskType="code_conversion"
+                    tone="dark"
+                  />
                 ) : isCodeConversionCodeTab(activeTab) ? (
                   <ConversionCodePreview code={targetCode} loading={conversionLoading} />
                 ) : (
@@ -1855,7 +1868,7 @@ function ConvertModeContent() {
                 type="button"
               >
                 <Sparkles aria-hidden="true" size={18} />
-                {conversionCompleted ? "已完成转换" : conversionTerminalRetryable ? "重新转换" : "开始转换"}
+                {conversionDuplicateCompleted ? "已完成转换" : conversionTerminalRetryable ? "重新转换" : "开始转换"}
               </button>
             )}
             {taskStatus === "PENDING" || taskStatus === "RUNNING" ? (

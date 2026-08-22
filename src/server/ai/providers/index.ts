@@ -1,4 +1,4 @@
-import { ServerConfigError } from "@/server/env";
+import { getAiModelMaxOutputTokens, ServerConfigError } from "@/server/env";
 import type { AiTask } from "@/server/domain";
 import { getAiTaskConfig } from "@/server/ai/ai-task-config";
 import { resolveAiRuntimeConfig, type AiRuntimeConfig } from "@/server/ai/ai-runtime-config";
@@ -9,6 +9,7 @@ import { runMockAiProvider, runMockAiProviderStream } from "@/server/ai/provider
 import { runOpenAiCompatibleProvider, runOpenAiCompatibleProviderStream } from "@/server/ai/providers/openai-compatible-provider";
 import type { AiProviderAttachment, AiProviderInput, AiProviderResult, AiProviderStreamCallbacks, AiProviderStreamResult } from "@/server/ai/providers/types";
 import { ApiDocumentKnowledgeBaseError, retrieveApiDocumentContext } from "@/server/ai/api-document-retrieval";
+import { formatProviderResultAsMarkdown } from "@/server/ai/streaming-markdown-result";
 import {
   withConversationStrategyCodeMetadata,
   type ConversationStrategyCodeArtifact
@@ -21,9 +22,36 @@ export async function runAiProvider(
   attachments?: AiProviderAttachment[],
   referenceStrategyCode?: ConversationStrategyCodeArtifact
 ): Promise<AiProviderResult> {
-  const runtimeConfig = await readRuntimeConfig();
   const skill = getAiSkill(task.type);
   const config = getAiTaskConfig(task.type);
+  const runtimeConfig = applyTaskModelRouting(await readRuntimeConfig(), config);
+
+  if (shouldUseChunkedCodeProcessing({ task, config })) {
+    const input = createChunkingInput({
+      task,
+      skill,
+      config,
+      conversationContext,
+      referenceStrategyCode,
+      attachments,
+      progressReporter
+    });
+
+    return withConversationStrategyCodeMetadata(
+      await runChunkedCodeProcessing(input, async (chunkInput) => runSingleAiProvider(runtimeConfig, {
+        ...chunkInput,
+        apiDocumentContext: await readApiDocumentContext({
+          task: chunkInput.task,
+          skill: chunkInput.skill,
+          config: chunkInput.config,
+          conversationContext: buildApiRetrievalContext(chunkInput.conversationContext, chunkInput.referenceStrategyCode),
+          modelMaxOutputTokens: runtimeConfig.modelMaxOutputTokens
+        })
+      })),
+      referenceStrategyCode
+    );
+  }
+
   const apiDocumentContext = await readApiDocumentContext({
     task,
     skill,
@@ -42,13 +70,6 @@ export async function runAiProvider(
     progressReporter
   };
 
-  if (shouldUseChunkedCodeProcessing(input)) {
-    return withConversationStrategyCodeMetadata(
-      await runChunkedCodeProcessing(input, (chunkInput) => runSingleAiProvider(runtimeConfig, chunkInput)),
-      referenceStrategyCode
-    );
-  }
-
   return withConversationStrategyCodeMetadata(
     await runSingleAiProvider(runtimeConfig, input),
     referenceStrategyCode
@@ -60,11 +81,46 @@ export async function runAiProviderStream(
   conversationContext?: string,
   callbacks?: AiProviderStreamCallbacks,
   attachments?: AiProviderAttachment[],
-  referenceStrategyCode?: ConversationStrategyCodeArtifact
+  referenceStrategyCode?: ConversationStrategyCodeArtifact,
+  progressReporter?: AiProviderInput["progressReporter"],
+  abortSignal?: AbortSignal
 ): Promise<AiProviderStreamResult> {
-  const runtimeConfig = await readRuntimeConfig();
   const skill = getAiSkill(task.type);
   const config = getAiTaskConfig(task.type);
+  const runtimeConfig = applyTaskModelRouting(await readRuntimeConfig(), config);
+
+  if (shouldUseChunkedCodeProcessing({ task, config })) {
+    const input = createChunkingInput({
+      task,
+      skill,
+      config,
+      conversationContext,
+      referenceStrategyCode,
+      attachments,
+      progressReporter,
+      abortSignal
+    });
+    const result = withConversationStrategyCodeMetadata(
+      await runChunkedCodeProcessing(input, async (chunkInput) => runSingleAiProvider(runtimeConfig, {
+        ...chunkInput,
+        apiDocumentContext: await readApiDocumentContext({
+          task: chunkInput.task,
+          skill: chunkInput.skill,
+          config: chunkInput.config,
+          conversationContext: buildApiRetrievalContext(chunkInput.conversationContext, chunkInput.referenceStrategyCode),
+          modelMaxOutputTokens: runtimeConfig.modelMaxOutputTokens
+        })
+      })),
+      referenceStrategyCode
+    );
+
+    return {
+      result,
+      visibleThinking: "",
+      finalAnswerMarkdown: formatProviderResultAsMarkdown(result, task)
+    };
+  }
+
   const apiDocumentContext = await readApiDocumentContext({
     task,
     skill,
@@ -79,7 +135,9 @@ export async function runAiProviderStream(
     conversationContext,
     referenceStrategyCode,
     attachments,
-    apiDocumentContext
+    apiDocumentContext,
+    progressReporter,
+    abortSignal
   };
 
   if (runtimeConfig.provider === "mock") {
@@ -103,6 +161,33 @@ export async function runAiProviderStream(
   };
 }
 
+function createChunkingInput(input: Omit<AiProviderInput, "apiDocumentContext">): AiProviderInput {
+  return {
+    ...input,
+    // 分段任务会在每个代码段内重新检索文档；此占位值不会进入模型请求。
+    apiDocumentContext: {
+      text: "",
+      metadata: {
+        taskId: input.task.id,
+        taskType: input.task.type,
+        sourcePlatform: input.task.sourcePlatform,
+        targetPlatform: input.task.targetPlatform,
+        detectedApiNames: [],
+        matchedSymbolCount: 0,
+        matchedChunkCount: 0,
+        normalizedFallbackCount: 0,
+        includedApiNames: [],
+        documentContextCharacterCount: 0,
+        estimatedDocumentTokens: 0,
+        documentCompressionApplied: false,
+        retrievalDurationMs: 0,
+        documentBudgetCharacters: 0,
+        outputTokenReserve: 0
+      }
+    }
+  };
+}
+
 function runSingleAiProvider(runtimeConfig: AiRuntimeConfig, input: AiProviderInput) {
   if (runtimeConfig.provider === "mock") {
     return runMockAiProvider(input, {
@@ -113,6 +198,22 @@ function runSingleAiProvider(runtimeConfig: AiRuntimeConfig, input: AiProviderIn
   return runOpenAiCompatibleProvider(input, {
     runtimeConfig
   });
+}
+
+export function applyTaskModelRouting(runtimeConfig: AiRuntimeConfig, config: ReturnType<typeof getAiTaskConfig>): AiRuntimeConfig {
+  const modelOverride = runtimeConfig.provider === "deepseek"
+    ? config.deepseekModelOverride?.trim()
+    : "";
+
+  if (!modelOverride || modelOverride === runtimeConfig.model) {
+    return runtimeConfig;
+  }
+
+  return {
+    ...runtimeConfig,
+    model: modelOverride,
+    modelMaxOutputTokens: getAiModelMaxOutputTokens(runtimeConfig.provider, modelOverride)
+  };
 }
 
 async function readRuntimeConfig() {

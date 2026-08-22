@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { parseFileUploadPurpose } from "@/lib/file-upload-rules";
-import { requireSessionUserId } from "@/server/auth/session";
+import { resolveGuestAiUser } from "@/server/auth/conversion-guest-service";
+import { setConversionGuestSessionCookie } from "@/server/auth/session";
 import { uploadCodeFileForUser } from "@/server/files/file-service";
 import { ApiError, ok, withApiHandler } from "@/server/http/api-response";
 
@@ -9,7 +10,6 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   return withApiHandler(async (requestId) => {
-    const userId = await requireSessionUserId();
     const formData = await request.formData();
     const file = formData.get("file");
 
@@ -23,8 +23,14 @@ export async function POST(request: NextRequest) {
       throw new ApiError("VALIDATION_ERROR", "请提供正确的上传业务类型", 400);
     }
 
-    const data = await uploadCodeFileForUser(userId, file, purpose);
+    const conversionUser = await resolveGuestAiUser(requestId);
 
-    return ok(data, requestId);
+    const data = await uploadCodeFileForUser(conversionUser.userId, file, purpose);
+    const response = ok(data, requestId);
+    if (conversionUser.createdGuest) {
+      setConversionGuestSessionCookie(response, conversionUser.userId);
+    }
+
+    return response;
   });
 }

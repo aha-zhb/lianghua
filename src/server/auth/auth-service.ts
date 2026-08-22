@@ -1,4 +1,5 @@
-import { createHash, randomInt, randomUUID } from "crypto";
+import { createHash, randomBytes, randomInt, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "crypto";
+import { promisify } from "util";
 import type { SmsCodeRecord, SmsScene, User } from "@/server/domain";
 import { getAliyunSmsConfig, getAuthSecret, getSmsProviderMode, getTencentSmsConfig } from "@/server/env";
 import { applyInviteBonus, ensureSignupBonus, INVITE_BONUS_POINTS, toCreditAccountResponse } from "@/server/credits/credit-service";
@@ -24,6 +25,7 @@ const SMS_VERIFY_FAILURE_LIMIT = 5;
 const SMS_VERIFY_FAILURE_LOCK_MS = 5 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+const scrypt = promisify(scryptCallback);
 type InviteRewardResponse = {
   granted: boolean;
   inviterUserId: string | null;
@@ -229,6 +231,31 @@ export async function loginWithSmsCode(input: {
   });
 }
 
+export async function registerWithPassword(input: { phone: string; password: string; inviteCode?: string; requestId: string; acceptedLegal: boolean; requestIp: string | null; userAgent: string | null }) {
+  if (!input.acceptedLegal) throw new ApiError("LEGAL_AGREEMENT_REQUIRED", "请先阅读并同意用户协议和隐私政策", 400);
+  const phone = normalizePhone(input.phone);
+  assertPassword(input.password);
+  const now = new Date().toISOString();
+  return withRepositoryTransaction(async () => {
+    const repository = getRepository();
+    if (await repository.findUserByPhone(phone)) throw new ApiError("IDEMPOTENCY_CONFLICT", "该账号已注册，请直接登录", 409);
+    const user = await createUser(phone, input.inviteCode, now, await hashPassword(input.password));
+    await repository.createUserLegalConsent({ userId: user.id, agreementVersion: CURRENT_AGREEMENT_VERSION, privacyVersion: CURRENT_PRIVACY_VERSION, agreedAt: now, requestIp: input.requestIp, userAgent: normalizeUserAgent(input.userAgent), source: "password_signup" });
+    await grantBetaVipForRegistration(user.id, now);
+    const signup = await ensureSignupBonus(user.id, input.requestId);
+    return { user: toUserResponse(user), creditAccount: toCreditAccountResponse({ ...signup.account, ...(await repository.getCreditGrantSummary(user.id, now)) }), membership: await getMembershipProfileForUser(user.id, now), isNewUser: true, signupBonusGranted: !signup.duplicated, inviteReward: EMPTY_INVITE_REWARD };
+  });
+}
+
+export async function loginWithPassword(input: { phone: string; password: string }) {
+  const repository = getRepository(); const user = await repository.findUserByPhone(normalizePhone(input.phone));
+  if (!user?.passwordHash || !(await verifyPassword(input.password, user.passwordHash))) throw new ApiError("UNAUTHORIZED", "账号或密码错误", 401);
+  if (user.status !== "active") throw new ApiError("FORBIDDEN", "当前账号不可用", 403);
+  const updated = await repository.updateUserLastLogin(user.id, new Date().toISOString());
+  const now = new Date().toISOString();
+  return { user: toUserResponse(updated), creditAccount: toCreditAccountResponse({ ...(await repository.ensureCreditAccount(updated.id, now)), ...(await repository.getCreditGrantSummary(updated.id, now)) }), membership: await getMembershipProfileForUser(updated.id, now), isNewUser: false, signupBonusGranted: false, inviteReward: EMPTY_INVITE_REWARD };
+}
+
 async function assertSmsSendAllowed(input: {
   repository: ReturnType<typeof getRepository>;
   phone: string;
@@ -352,12 +379,13 @@ export function toUserResponse(user: User) {
   };
 }
 
-async function createUser(phone: string, inviteCode: string | undefined, now: string) {
+async function createUser(phone: string, inviteCode: string | undefined, now: string, passwordHash: string | null = null) {
   const repository = getRepository();
   const referredBy = await resolveReferredBy(inviteCode, phone);
 
   return repository.createUser({
     phone,
+    passwordHash,
     displayName: `量化探索者${phone.slice(-4)}`,
     inviteCode: createInviteCode(),
     referredBy,
@@ -365,6 +393,10 @@ async function createUser(phone: string, inviteCode: string | undefined, now: st
     lastLoginAt: now
   });
 }
+
+function assertPassword(password: string) { if (password.length < 8 || password.length > 128) throw new ApiError("VALIDATION_ERROR", "密码长度需为 8-128 位", 400); }
+async function hashPassword(password: string) { const salt = randomBytes(16).toString("hex"); const derived = await scrypt(password, salt, 64) as Buffer; return `scrypt$${salt}$${derived.toString("hex")}`; }
+async function verifyPassword(password: string, stored: string) { const [scheme, salt, expected] = stored.split("$"); if (scheme !== "scrypt" || !salt || !expected) return false; const derived = await scrypt(password, salt, 64) as Buffer; return timingSafeEqual(derived, Buffer.from(expected, "hex")); }
 
 async function resolveReferredBy(inviteCode: string | undefined, phone: string) {
   const normalized = inviteCode?.trim();

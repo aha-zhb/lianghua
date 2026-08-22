@@ -3075,6 +3075,41 @@ textarea {
   margin-top: 8px;
 }
 
+.lq-conversion-quality {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 14px 0;
+  padding: 9px 11px;
+  border: 1px solid rgba(88, 207, 148, 0.35);
+  border-radius: 8px;
+  background: rgba(31, 92, 66, 0.2);
+  color: rgba(220, 244, 231, 0.92);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.lq-conversion-quality.is-warn {
+  border-color: rgba(235, 178, 72, 0.42);
+  background: rgba(117, 80, 22, 0.22);
+  color: rgba(255, 233, 191, 0.94);
+}
+
+.lq-conversion-quality strong,
+.lq-conversion-quality p {
+  display: block;
+  margin: 0;
+}
+
+.lq-conversion-quality p {
+  margin-top: 2px;
+  opacity: 0.86;
+}
+
+.lq-conversion-note-card + .lq-conversion-quality + .lq-code-preview {
+  margin-top: 8px;
+}
+
 .lq-tabs {
   display: grid;
   height: 53px;
@@ -3430,6 +3465,17 @@ textarea {
   border-radius: inherit;
   background: linear-gradient(90deg, var(--lq-brand), var(--lq-teal));
   transition: width 220ms ease;
+}
+
+.lq-task-progress-caption {
+  margin: 0.5rem 0 0;
+  color: #5b6b85;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.lq-task-progress.is-dark .lq-task-progress-caption {
+  color: #a8bad5;
 }
 
 .lq-task-status {

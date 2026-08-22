@@ -2,7 +2,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { once } from "node:events";
 import { getAiTaskConfig } from "../src/server/ai/ai-task-config";
 import { getAiSkill } from "../src/server/ai/skills";
-import { runOpenAiCompatibleProviderStream } from "../src/server/ai/providers/openai-compatible-provider";
+import { getOutputTokenLimit, runOpenAiCompatibleProviderStream } from "../src/server/ai/providers/openai-compatible-provider";
+import { applyTaskModelRouting } from "../src/server/ai/providers";
 import type { AiTask } from "../src/server/domain";
 
 const originalTimeout = process.env.AI_TASK_TIMEOUT_MS;
@@ -17,8 +18,10 @@ async function main() {
     await testLengthPartial();
     await testThinkingTruncationDoesNotMarkPartial();
     await testTimeoutPartial();
-    await testDeepSeekThinkingEnabledAndVisibility();
+    await testTaskLevelThinkingPolicyAndVisibility();
     await testOutputTokenLimitUsesModelMaxBudget();
+    testDynamicConversionOutputTokenLimits();
+    testTaskModelRouting();
 
     console.log(JSON.stringify({
       ok: true,
@@ -31,10 +34,12 @@ async function main() {
         "MiMo strategy generation thinking enabled",
         "MiMo code conversion thinking disabled",
         "DeepSeek strategy generation thinking enabled and visible",
-        "DeepSeek code conversion thinking enabled but hidden",
+        "DeepSeek code conversion thinking disabled",
         "DeepSeek code analysis thinking enabled but hidden",
         "MiMo max_completion_tokens respects 75 percent model output budget",
-        "DeepSeek max_tokens respects 75 percent model output budget"
+        "DeepSeek max_tokens respects 75 percent model output budget",
+        "conversion output budget scales between 8K and 24K",
+        "DeepSeek conversion routes to V4 Flash while other tasks keep configured model"
       ]
     }, null, 2));
   } finally {
@@ -44,6 +49,18 @@ async function main() {
       process.env.AI_TASK_TIMEOUT_MS = originalTimeout;
     }
   }
+}
+
+function testTaskModelRouting() {
+  const runtimeConfig = {
+    ...createRuntimeConfig("https://api.deepseek.com", "deepseek-v4-pro"),
+    provider: "deepseek" as const
+  };
+  const conversion = applyTaskModelRouting(runtimeConfig, getAiTaskConfig("code_conversion"));
+  const analysis = applyTaskModelRouting(runtimeConfig, getAiTaskConfig("code_analysis"));
+
+  expect("conversion model override", conversion.model === "deepseek-v4-flash");
+  expect("analysis keeps configured model", analysis.model === "deepseek-v4-pro");
 }
 
 async function testLengthPartial() {
@@ -90,7 +107,7 @@ async function testLengthPartial() {
     expect("length truncated", report?.truncated === true);
     expect("length reason", report?.truncateReason === "length");
     expect("length can continue", report?.canContinue === true);
-    expect("length output token limit", report?.outputTokenLimit === 75000);
+    expect("length output token limit", report?.outputTokenLimit === 8000);
   } finally {
     server.close();
   }
@@ -190,7 +207,7 @@ async function testTimeoutPartial() {
   }
 }
 
-async function testDeepSeekThinkingEnabledAndVisibility() {
+async function testTaskLevelThinkingPolicyAndVisibility() {
   process.env.AI_TASK_TIMEOUT_MS = "1000";
   const taskTypes: Array<"strategy_generation" | "code_conversion" | "code_analysis"> = [
     "strategy_generation",
@@ -199,10 +216,11 @@ async function testDeepSeekThinkingEnabledAndVisibility() {
   ];
 
   for (const type of taskTypes) {
+    const expectedThinkingType = getAiTaskConfig(type).thinkingMode;
     const server = createServer((request, response) => {
-      void handleSseRequest(request, response, "enabled", () => {
+      void handleSseRequest(request, response, expectedThinkingType, () => {
         response.write(streamChunk({
-          model: "deepseek-reasoner",
+          model: "deepseek-v4-pro",
           choices: [
             {
               delta: {
@@ -242,11 +260,13 @@ async function testDeepSeekThinkingEnabledAndVisibility() {
 
     try {
       const stream = await runOpenAiCompatibleProviderStream(createProviderInput(type), {
-        runtimeConfig: createRuntimeConfig(baseUrl, "deepseek-reasoner")
+        runtimeConfig: createRuntimeConfig(baseUrl, "deepseek-v4-pro")
       });
 
       if (type === "strategy_generation") {
         expect("DeepSeek strategy thinking visible", stream.visibleThinking.includes("deepseek thinking for strategy_generation"));
+      } else if (type === "code_conversion") {
+        expect("DeepSeek conversion thinking disabled", stream.visibleThinking === "");
       } else {
         expect(`DeepSeek ${type} thinking hidden`, stream.visibleThinking === "");
       }
@@ -258,13 +278,37 @@ async function testDeepSeekThinkingEnabledAndVisibility() {
 
 async function testOutputTokenLimitUsesModelMaxBudget() {
   await testOutputTokenPayloadField("mimo-v2.5-pro", "max_completion_tokens");
-  await testOutputTokenPayloadField("deepseek-reasoner", "max_tokens");
+  await testOutputTokenPayloadField("deepseek-v4-pro", "max_tokens");
+}
+
+function testDynamicConversionOutputTokenLimits() {
+  const providerConfig = { modelMaxOutputTokens: 100000 };
+  const small = createProviderInput("code_conversion");
+  const medium = {
+    ...small,
+    task: {
+      ...small.task,
+      inputCode: "x".repeat(30000)
+    }
+  };
+  const large = {
+    ...small,
+    task: {
+      ...small.task,
+      inputCode: "x".repeat(100000)
+    }
+  };
+
+  expect("small conversion output floor", getOutputTokenLimit(small, providerConfig) === 8000);
+  expect("medium conversion output dynamic", getOutputTokenLimit(medium, providerConfig) === 20000);
+  expect("large conversion output ceiling", getOutputTokenLimit(large, providerConfig) === 24000);
 }
 
 async function testOutputTokenPayloadField(model: string, field: "max_tokens" | "max_completion_tokens") {
   process.env.AI_TASK_TIMEOUT_MS = "1000";
+  const expectedThinkingType = getAiTaskConfig("code_conversion").thinkingMode;
   const server = createServer((request, response) => {
-    void handleSseRequest(request, response, model.startsWith("deepseek-") ? "enabled" : "disabled", () => {
+    void handleSseRequest(request, response, expectedThinkingType, () => {
       response.write(streamChunk({
         model,
         choices: [

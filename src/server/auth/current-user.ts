@@ -1,11 +1,12 @@
 import { getCurrentUserProfile } from "@/server/auth/auth-service";
-import { getSessionUserId } from "@/server/auth/session";
+import { getSession, isConversionGuestSession } from "@/server/auth/session";
 import { ApiError } from "@/server/http/api-response";
 
 export async function getOptionalCurrentUserProfile() {
-  const userId = await getSessionUserId();
+  const session = await getSession();
+  const userId = session?.userId ?? null;
 
-  if (!userId) {
+  if (!userId || isConversionGuestSession(session)) {
     return null;
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import type { AiTaskData } from "@/lib/ai/workbench-types";
 
 export type ConversionFailureInfo = {
@@ -186,6 +186,33 @@ export function ConversionFailureState({
         <strong>{title}</strong>
         <p>{message || getDefaultFailureMessage(Boolean(refundApplied))}</p>
         {refundApplied ? <span className="lq-conversion-refund-badge">积分已退回</span> : null}
+      </div>
+    </div>
+  );
+}
+
+export function ConversionQualityNotice({ reportJson }: { reportJson?: Record<string, unknown> | null }) {
+  const quality = readRecord(reportJson?.conversionQuality);
+  const status = quality?.status;
+
+  if (status !== "pass" && status !== "warn") {
+    return null;
+  }
+
+  const issues = Array.isArray(quality?.issues)
+    ? quality.issues.map(readRecord).filter((issue): issue is Record<string, unknown> => Boolean(issue)).map((issue) => String(issue.message ?? "")).filter(Boolean)
+    : [];
+  const pythonCompile = readRecord(quality?.pythonCompile);
+  const compilerPassed = pythonCompile?.status === "pass";
+
+  return (
+    <div className={`lq-conversion-quality is-${status}`} role="status">
+      {status === "pass" ? <CheckCircle2 aria-hidden="true" size={17} /> : <Info aria-hidden="true" size={17} />}
+      <div>
+        <strong>{status === "pass" ? "转换质量检查通过" : "转换结果含注意事项"}</strong>
+        <p>{status === "pass"
+          ? `已完成平台规则${compilerPassed ? "、Python 编译" : ""}与代码完整性检查。`
+          : issues.slice(0, 2).join("；") || "请在目标平台回测或模拟环境中确认运行语义。"}</p>
       </div>
     </div>
   );

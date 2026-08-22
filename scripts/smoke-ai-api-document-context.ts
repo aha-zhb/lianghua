@@ -88,6 +88,11 @@ const conversion = await retrieve(createTask("code_conversion", {
   inputCode: "def initialize(context):\n    run_daily(trade, time='10:00')\n\ndef trade(context):\n    data = get_price('000001.XSHE')\n    order_target('000001.XSHE', 100)"
 }));
 assert.ok(conversion.text.includes("平台：JoinQuant") && conversion.text.includes("平台：PTrade"), "conversion should retrieve source and target platform docs");
+assert.ok(
+  conversion.metadata.documentBudgetCharacters >= 8000 && conversion.metadata.documentBudgetCharacters <= 12000,
+  "conversion document budget should stay between 8K and 12K characters"
+);
+assert.ok(conversion.metadata.documentContextCharacterCount <= 12000, "conversion document context should not exceed 12K characters");
 
 const modification = await retrieve(createTask("strategy_generation", {
   targetPlatform: "PTrade",
@@ -150,6 +155,7 @@ const longTask = createTask("code_conversion", {
 });
 const longContext = await retrieve(longTask);
 assert.equal(longContext.metadata.documentCompressionApplied, true, "long strategy should compress document detail");
+assert.ok(longContext.metadata.documentContextCharacterCount <= 12000, "long conversion document context should not exceed 12K characters");
 for (const apiName of explicitApis) {
   expectIncludes(`long strategy explicit API ${apiName}`, longContext.metadata.includedApiNames, apiName);
 }

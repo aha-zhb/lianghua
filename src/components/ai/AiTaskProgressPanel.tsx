@@ -99,15 +99,16 @@ export function AiTaskProgressPanel({
   });
   const displayEvents = getDisplayRunEvents(liveEvents, taskType);
   const phase = normalizePhase(progress?.phase, status, displayEvents);
-  const percent = getDisplayPercent({
-    completed,
-    events: displayEvents,
-    failed,
-    phase,
-    progress
-  });
   const steps = getVisibleSteps(taskType);
   const activeIndex = getActiveStepIndex(steps, phase, displayEvents, status, progress?.failureStage);
+  const percent = getDisplayPercent({
+    activeIndex,
+    completed,
+    failed,
+    phase,
+    progress,
+    stepCount: steps.length
+  });
   const StatusIcon = failed ? AlertTriangle : completed ? CheckCircle2 : LoaderCircle;
   const phaseLabel = getDisplayPhaseLabel(taskType, phase, displayEvents, status, progress?.phaseLabel);
   const statusMessage = getDisplayStatusMessage({
@@ -137,12 +138,13 @@ export function AiTaskProgressPanel({
         </div>
         <div className="lq-task-progress-main">
           <div className="lq-task-phase-row">
-            <span className="lq-task-phase-label">{phaseLabel}</span>
+            <span className="lq-task-phase-label">总任务进度 · 已完成 {Math.min(activeIndex, steps.length)} / {steps.length} 环节</span>
             <span className="lq-task-percent">{percent}%</span>
           </div>
           <div className="lq-task-progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
             <span className="lq-task-progress-fill" style={{ width: `${percent}%` }} />
           </div>
+          <p className="lq-task-progress-caption">当前环节：{getCurrentPhaseDetail(phase, progress)}</p>
         </div>
         {running && onCancel ? (
           <button className="lq-task-cancel" disabled={canceling} onClick={onCancel} type="button">
@@ -832,84 +834,35 @@ function getRunEventDisplayClasses(events: AiRunEventData[], taskStatus: string 
 }
 
 function getDisplayPercent({
+  activeIndex,
   completed,
-  events,
   failed,
   phase,
-  progress
+  progress,
+  stepCount
 }: {
-  events: AiRunEventData[];
+  activeIndex: number;
   failed: boolean;
   completed: boolean;
   phase: RunStage;
   progress?: AiTaskProgress | null;
+  stepCount: number;
 }) {
   if (completed) {
     return 100;
   }
 
-  const backendPercent = typeof progress?.progressPercent === "number" ? progress.progressPercent : 0;
-  const phasePercent = getPhasePercentFloor(phase, progress);
-  const eventPercent = getEventPercentFloor(events);
-  const percent = clampPercent(Math.max(backendPercent, phasePercent, eventPercent));
+  const completedStepPercent = (Math.max(0, Math.min(activeIndex, stepCount)) / Math.max(1, stepCount)) * 100;
+  const inPhasePercent = phase === "processing" && progress?.chunkCount
+    ? ((Math.min(progress.completedChunks ?? 0, progress.chunkCount) / progress.chunkCount) * (100 / Math.max(1, stepCount)))
+    : 0;
+  const percent = clampPercent(completedStepPercent + inPhasePercent);
 
   if (failed) {
-    return Math.min(96, Math.max(8, percent));
+    return Math.min(96, Math.max(8, typeof progress?.progressPercent === "number" ? progress.progressPercent : percent));
   }
 
-  return Math.min(96, Math.max(2, percent));
-}
-
-function getEventPercentFloor(events: AiRunEventData[]) {
-  return events.reduce((max, event) => Math.max(max, getSingleEventPercentFloor(event)), 0);
-}
-
-function getSingleEventPercentFloor(event: AiRunEventData) {
-  if (typeof event.progressPercent === "number") {
-    return event.progressPercent;
-  }
-
-  return getPhasePercentFloor(normalizeEventStage(event));
-}
-
-function getPhasePercentFloor(phase: RunStage, progress?: AiTaskProgress | null) {
-  if (phase === "queued") {
-    return 2;
-  }
-
-  if (phase === "input") {
-    return 12;
-  }
-
-  if (phase === "scanning") {
-    return 18;
-  }
-
-  if (phase === "planning") {
-    return 32;
-  }
-
-  if (phase === "processing") {
-    if (progress?.chunkCount) {
-      return 42 + Math.round(((progress.completedChunks ?? 0) / progress.chunkCount) * 30);
-    }
-
-    return 42;
-  }
-
-  if (phase === "merging") {
-    return 86;
-  }
-
-  if (phase === "validating") {
-    return 94;
-  }
-
-  if (phase === "completed") {
-    return 100;
-  }
-
-  return 96;
+  return Math.min(96, Math.max(0, percent));
 }
 
 function normalizePhase(phase: string | null | undefined, status: string | null | undefined, events: AiRunEventData[]): RunStage {
@@ -925,12 +878,8 @@ function normalizePhase(phase: string | null | undefined, status: string | null 
     return "completed";
   }
 
-  const latestStage = getLatestEffectiveEvent(events);
-
-  if (latestStage) {
-    return normalizeEventStage(latestStage);
-  }
-
+  // 后端进度快照是当前阶段的唯一权威来源；过程事件仅用于历史明细。
+  // 先使用快照可以避免轮询到旧事件时，当前环节在多个已完成步骤间来回跳动。
   if (phase === "queued") {
     return "queued";
   }
@@ -959,7 +908,45 @@ function normalizePhase(phase: string | null | undefined, status: string | null 
     return "failed";
   }
 
+  const latestStage = getLatestEffectiveEvent(events);
+
+  if (latestStage) {
+    return normalizeEventStage(latestStage);
+  }
+
   return "queued";
+}
+
+function getCurrentPhaseDetail(phase: RunStage, progress?: AiTaskProgress | null) {
+  if (phase === "processing" && progress?.chunkCount) {
+    return `分段处理：已完成 ${Math.min(progress.completedChunks ?? 0, progress.chunkCount)} / ${progress.chunkCount} 段`;
+  }
+
+  if (phase === "processing") {
+    return "模型正在生成代码；生成完成后将自动整理并校验结果";
+  }
+
+  if (phase === "scanning") {
+    return "正在识别代码结构和平台依赖";
+  }
+
+  if (phase === "merging") {
+    return "正在整理模型输出";
+  }
+
+  if (phase === "validating") {
+    return "正在校验输出完整性和基础语法";
+  }
+
+  if (phase === "completed") {
+    return "结果已生成";
+  }
+
+  if (phase === "failed" || phase === "cancelled") {
+    return "任务未完成";
+  }
+
+  return "正在创建后台任务";
 }
 
 function normalizeEventStage(event: AiRunEventData): RunStage {
@@ -1073,7 +1060,7 @@ function getActiveStepIndex(
   const failurePhase = failureStage ? mapProgressPhaseToStage(failureStage) : null;
   const latestStage = phase === "failed" || phase === "cancelled"
     ? failurePhase ?? normalizeEventStage(getLatestEffectiveEvent(events) ?? events.at(-1) ?? createStagePlaceholder("processing"))
-    : normalizeEventStage(getLatestEffectiveEvent(events) ?? createStagePlaceholder(phase));
+    : phase;
   const index = steps.findIndex((step) => step.stage === mapRunStageToStepStage(latestStage));
 
   return index >= 0 ? index : 0;
@@ -1096,12 +1083,6 @@ function getDisplayPhaseLabel(
 
   if (status === "SUCCEEDED" || phase === "completed") {
     return "已完成";
-  }
-
-  const latest = getLatestEffectiveEvent(events);
-
-  if (latest) {
-    return latest.title;
   }
 
   const cleanBackendLabel = sanitizeProcessText(taskType, backendLabel, phase);
@@ -1138,12 +1119,6 @@ function getDisplayStatusMessage({
 
   if (completed) {
     return "任务已完成，结果已生成。";
-  }
-
-  const latest = getLatestEffectiveEvent(events);
-
-  if (latest?.summary) {
-    return latest.summary;
   }
 
   return sanitizeProcessText(taskType, progress?.statusMessage, phase) || getFallbackStatusMessage(taskType, phase);

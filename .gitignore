@@ -4,6 +4,7 @@ out
 dist
 .env*
 !.env.example
+ll.md
 *.log
 *.tsbuildinfo
 npm-debug.log*

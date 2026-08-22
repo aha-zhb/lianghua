@@ -18,7 +18,8 @@ import type {
 } from "@/lib/ai/workbench-types";
 
 export const AI_TASK_POLL_INTERVAL_MS = 3000;
-export const AI_TASK_POLL_TIMEOUT_MS = 5 * 60 * 1000;
+// 与服务端任务总时限保持一致，避免长代码转换仍在运行时前端先停止恢复状态。
+export const AI_TASK_POLL_TIMEOUT_MS = 15 * 60 * 1000;
 export const WORKBENCH_SWITCH_COMPLETE_EVENT = "lightquant:workbench-switch-complete";
 export const AI_TASK_STARTED_AT_STORAGE_PREFIX = "lightquant:ai-task-started-at:";
 export const AI_TASK_STARTED_AT_TASK_STORAGE_PREFIX = `${AI_TASK_STARTED_AT_STORAGE_PREFIX}task:`;

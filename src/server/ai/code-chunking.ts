@@ -1,6 +1,7 @@
 import type { AiTask, AiTaskType } from "@/server/domain";
 import { ApiError } from "@/server/http/api-response";
 import { getTotalInputChars } from "@/server/ai/ai-task-config";
+import { logAiPerf } from "@/server/ai/ai-perf";
 import type { AiProviderInput, AiProviderResult } from "@/server/ai/providers/types";
 
 type CodeProcessingTaskType = Extract<AiTaskType, "code_conversion" | "code_analysis">;
@@ -46,6 +47,7 @@ type CodeChunk = {
 type ChunkResult = {
   chunk: CodeChunk;
   result: AiProviderResult;
+  providerDurationMs: number;
 };
 
 type SingleProviderRunner = (input: AiProviderInput) => Promise<AiProviderResult>;
@@ -125,7 +127,7 @@ const PLATFORM_SIGNALS: Array<{ platform: string; confidence: CodeStructureScan[
   }
 ];
 
-export function shouldUseChunkedCodeProcessing(input: AiProviderInput) {
+export function shouldUseChunkedCodeProcessing(input: Pick<AiProviderInput, "task" | "config">) {
   const { task, config } = input;
 
   if (task.type !== "code_conversion" && task.type !== "code_analysis") {
@@ -183,6 +185,8 @@ export async function runChunkedCodeProcessing(input: AiProviderInput, runSingle
   const chunkResults: ChunkResult[] = [];
 
   for (const chunk of chunks) {
+    const providerStartedAt = Date.now();
+
     try {
       await input.progressReporter?.({
         phase: "processing",
@@ -197,11 +201,14 @@ export async function runChunkedCodeProcessing(input: AiProviderInput, runSingle
       });
       const chunkInput = buildChunkProviderInput(input, scan, chunk, chunks.length);
       const result = await runSingleProvider(chunkInput);
+      const providerDurationMs = Date.now() - providerStartedAt;
 
       chunkResults.push({
         chunk,
-        result
+        result,
+        providerDurationMs
       });
+      logChunkProviderMetric(input, chunk, chunks.length, result, providerDurationMs, "completed");
       await input.progressReporter?.({
         phase: "processing",
         processingMode: "chunked",
@@ -214,6 +221,7 @@ export async function runChunkedCodeProcessing(input: AiProviderInput, runSingle
           : `已完成 ${chunkResults.length} / ${chunks.length} 段。`
       });
     } catch (error) {
+      logChunkProviderMetric(input, chunk, chunks.length, null, Date.now() - providerStartedAt, "failed", error);
       throw chunkProcessingError(error, input.task.type, chunk, chunks.length);
     }
   }
@@ -317,6 +325,11 @@ function buildCodeChunks(task: Pick<AiTask, "type" | "inputCode">, singleCallLim
 function buildChunkProviderInput(input: AiProviderInput, scan: CodeStructureScan, chunk: CodeChunk, chunkCount: number): AiProviderInput {
   return {
     ...input,
+    config: {
+      ...input.config,
+      // 单个分段不应继续按整份长代码的文档预算扩张，给代码和平台文档留出均衡空间。
+      maxTotalInputChars: Math.min(input.config.maxTotalInputChars, Math.max(input.config.maxSingleCallInputChars * 2, 60_000))
+    },
     task: {
       ...input.task,
       prompt: buildChunkPrompt(input, scan, chunk, chunkCount),
@@ -579,6 +592,7 @@ function buildMergedReportJson(
         ...readStringArray(item.result.reportJson?.manualReviewItems)
       ]).slice(0, 8)
     })),
+    chunkMetrics: chunkResults.map(toChunkMetric),
     ...analysisReport,
     internalDiagnostics: extra.internalDiagnostics,
     dependencies: extra.dependencies,
@@ -1051,9 +1065,64 @@ function sanitizeAnalysisChunkErrorMessage(message: string) {
 }
 
 function getChunkCharBudget(type: AiTaskType, singleCallLimit: number) {
-  const ratio = type === "code_conversion" ? 0.6 : 0.65;
+  // 转换任务的上下文已包含平台规则和结构摘要；适当扩大单段代码，减少顺序模型调用次数。
+  const ratio = type === "code_conversion" ? 0.8 : 0.65;
 
   return Math.max(8000, Math.floor(singleCallLimit * ratio));
+}
+
+function toChunkMetric(item: ChunkResult) {
+  const report = readRecord(item.result.reportJson);
+
+  return {
+    chunkId: item.chunk.id,
+    chunkIndex: item.chunk.index + 1,
+    inputCharacters: item.chunk.charCount,
+    providerDurationMs: item.providerDurationMs,
+    promptTokens: item.result.tokenUsage.promptTokens,
+    completionTokens: item.result.tokenUsage.completionTokens,
+    totalTokens: item.result.tokenUsage.totalTokens,
+    requestCharacters: readNumber(report?.requestCharacters),
+    documentContextCharacters: readNumber(report?.documentContextCharacters),
+    documentEstimatedTokens: readNumber(report?.documentEstimatedTokens),
+    retrievalDurationMs: readNumber(report?.retrievalDurationMs),
+    outputTokenLimit: readNumber(report?.outputTokenLimit),
+    thinkingMode: readText(report?.thinkingMode),
+    finishReason: readText(report?.finishReason) ?? readText(report?.finish_reason),
+    model: item.result.model
+  };
+}
+
+function logChunkProviderMetric(
+  input: AiProviderInput,
+  chunk: CodeChunk,
+  chunkCount: number,
+  result: AiProviderResult | null,
+  providerDurationMs: number,
+  status: "completed" | "failed",
+  error?: unknown
+) {
+  const report = readRecord(result?.reportJson);
+
+  logAiPerf("chunk_provider_call", {
+    taskId: input.task.id,
+    taskType: input.task.type,
+    chunkIndex: chunk.index + 1,
+    chunkCount,
+    status,
+    inputCharacters: chunk.charCount,
+    providerDurationMs,
+    promptTokens: result?.tokenUsage.promptTokens ?? 0,
+    completionTokens: result?.tokenUsage.completionTokens ?? 0,
+    totalTokens: result?.tokenUsage.totalTokens ?? 0,
+    requestCharacters: readNumber(report?.requestCharacters),
+    documentContextCharacters: readNumber(report?.documentContextCharacters),
+    retrievalDurationMs: readNumber(report?.retrievalDurationMs),
+    outputTokenLimit: readNumber(report?.outputTokenLimit),
+    thinkingMode: readText(report?.thinkingMode) ?? input.config.thinkingMode,
+    finishReason: readText(report?.finishReason) ?? readText(report?.finish_reason),
+    errorCode: error instanceof ApiError ? error.code : error ? "AI_TASK_FAILED" : null
+  });
 }
 
 function materializeChunk(chunk: Omit<CodeChunk, "id" | "index">, index: number): CodeChunk {
@@ -1115,6 +1184,20 @@ function readStringArray(value: unknown): string[] {
   }
 
   return [];
+}
+
+function readRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function readNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function readText(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 function sumTokenUsage(items: AiProviderResult["tokenUsage"][]): AiProviderResult["tokenUsage"] {
