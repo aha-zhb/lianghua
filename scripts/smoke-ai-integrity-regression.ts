@@ -86,7 +86,9 @@ function testEffectiveOutputLimits() {
           documentCompressionApplied: false,
           retrievalDurationMs: 0,
           documentBudgetCharacters: 0,
-          outputTokenReserve: 0
+          outputTokenReserve: 0,
+          officialGuidanceCount: 0,
+          historicalGuidanceCount: 0
         }
       }
     };

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "sources": [
+    {"id":"joinquant-web-help","authority":"official","platforms":["joinquant"],"status":"active","usage":"api_fact","reference":"api-docs/normalized/joinquant/ + https://www.joinquant.com/help/api/help","note":"JoinQuant 平台内 API 签名、参数、返回结构和运行限制的事实来源。"},
+    {"id":"ptrade-guojin-docs","authority":"official","platforms":["ptrade"],"status":"active","usage":"api_fact","reference":"api-docs/normalized/ptrade/guojin/","note":"未指定券商版本时的 PTrade 主事实来源。"},
+    {"id":"ptrade-shenwan-docs","authority":"official","platforms":["ptrade"],"status":"active","usage":"api_fact","reference":"api-docs/normalized/ptrade/shenwan/","note":"PTrade 券商变体补充；不能覆盖国金主记录。"},
+    {"id":"qmt-thinktrader-official","authority":"official","platforms":["qmt"],"status":"active","usage":"api_fact","reference":"https://docs.thinktrader.net/ | https://dict.thinktrader.net/dictionary/","note":"迅投 QMT 官方知识库和数据字典；当前本地事实索引覆盖内置 Python。"},
+    {"id":"ptradeapi-mirror","authority":"supplementary","platforms":["ptrade"],"status":"staged","usage":"review_only","reference":"https://ptradeapi.com/","note":"跨券商/版本的补充镜像候选；须逐条与目标券商官方文档核验后才能升级为 active。"},
+    {"id":"historical-strategy-distillation","authority":"historical","platforms":["joinquant","ptrade","qmt"],"status":"active","usage":"practice_reminder","reference":".codebuddy/skills/quant-strategy-distillation/output/","note":"真实历史策略的行为保护、状态管理和常见陷阱；不能定义或覆盖 API 事实。"}
+  ],
+  "ruleFiles": ["official-guidance.json", "historical-guidance.json"]
+}

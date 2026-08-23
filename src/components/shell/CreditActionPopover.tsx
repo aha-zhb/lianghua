@@ -1,6 +1,6 @@
 "use client";
 
-import { CreditCard, FileText, Gift, LogOut } from "lucide-react";
+import { BarChart3, CreditCard, FileText, Gift, LogOut, ShieldCheck } from "lucide-react";
 
 type CreditActionPopoverProps = {
   monthlyExpiresAt?: string | null;
@@ -10,8 +10,11 @@ type CreditActionPopoverProps = {
   onOpenRecharge: () => void;
   onOpenStatement: () => void;
   onLogout: () => void;
+  onOpenAdmin: () => void;
   open: boolean;
   paymentFeatureEnabled?: boolean;
+  showAdminEntry?: boolean;
+  userDisplayName?: string | null;
 };
 
 export function CreditActionPopover({
@@ -19,11 +22,14 @@ export function CreditActionPopover({
   monthlyPlanName = null,
   onClose,
   onLogout,
+  onOpenAdmin,
   onOpenInvite,
   onOpenRecharge,
   onOpenStatement,
   open,
-  paymentFeatureEnabled = false
+  paymentFeatureEnabled = false,
+  showAdminEntry = false,
+  userDisplayName = null
 }: CreditActionPopoverProps) {
   if (!open) {
     return null;
@@ -44,12 +50,10 @@ export function CreditActionPopover({
         className="absolute bottom-[calc(100%+12px)] left-0 z-40 w-full overflow-hidden rounded-xl border border-outline-variant bg-paper p-xs shadow-modal"
         role="menu"
       >
-        {monthlyPlanName && monthlyDate ? (
-          <div className={`mb-xs rounded-lg px-sm py-xs text-caption-md ${monthlyTone === "blue" ? "bg-[#eef5ff]" : "bg-[#ecfff7]"}`} role="status">
-            <p className={`m-0 font-bold ${monthlyTone === "blue" ? "text-[#0b63ff]" : "text-[#047857]"}`}>{monthlyPlanName}</p>
-            <p className="m-0 text-secondary">{monthlyDate}</p>
-          </div>
-        ) : null}
+        <div className="mb-xs flex items-center gap-sm border-b border-steel/30 px-sm py-sm">
+          <span className="grid h-8 w-8 place-items-center rounded-full bg-primary text-caption-bold text-on-primary">{(userDisplayName || "我").slice(0, 1).toUpperCase()}</span>
+          <div className="min-w-0"><p className="m-0 text-body-emphasis text-ink">{userDisplayName || "账户"}</p><p className="m-0 truncate text-caption-sm text-secondary">{monthlyPlanName && monthlyDate ? `${monthlyPlanName} · ${monthlyDate}` : "查看账户与常用操作"}</p></div>
+        </div>
         {paymentFeatureEnabled ? (
           <button
             className="flex w-full items-center gap-sm rounded-lg px-sm py-sm text-left text-body-emphasis text-primary transition-colors hover:bg-primary-soft"
@@ -79,6 +83,19 @@ export function CreditActionPopover({
           <FileText aria-hidden="true" size={20} strokeWidth={1.8} />
           积分流水
         </button>
+        {showAdminEntry ? <>
+          <div className="lq-credit-menu-divider" aria-hidden="true" />
+          <button
+            className="flex w-full items-center gap-sm rounded-lg px-sm py-sm text-left text-body-emphasis text-secondary transition-colors hover:bg-surface-container-low hover:text-primary"
+            onClick={onOpenAdmin}
+            role="menuitem"
+            type="button"
+          >
+            <ShieldCheck aria-hidden="true" size={20} strokeWidth={1.8} />
+            管理后台
+            <BarChart3 aria-hidden="true" className="ml-auto text-outline" size={17} strokeWidth={1.8} />
+          </button>
+        </> : null}
         <div className="lq-credit-menu-divider" aria-hidden="true" />
         <button
           className="flex w-full items-center gap-sm rounded-lg px-sm py-sm text-left text-body-emphasis text-secondary transition-colors hover:bg-surface-container-low hover:text-primary"

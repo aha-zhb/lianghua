@@ -8,6 +8,44 @@ const path = nodeRequire("path") as typeof import("path");
 
 type Platform = "ptrade" | "qmt" | "joinquant";
 
+type GuidanceEvidenceLevel = "official" | "historical";
+type KnowledgeSourceAuthority = "official" | "supplementary" | "historical";
+
+type ConversionGuidanceRule = {
+  id: string;
+  evidenceLevel: GuidanceEvidenceLevel;
+  platforms: Platform[];
+  taskTypes: AiTask["type"][];
+  triggerTerms: string[];
+  defaultForQmt?: boolean;
+  priority: number;
+  title: string;
+  guidance: string;
+  sourceIds: string[];
+};
+
+type ConversionGuidanceRuleFile = {
+  schemaVersion: number;
+  evidenceLevel: GuidanceEvidenceLevel;
+  rules: ConversionGuidanceRule[];
+};
+
+type KnowledgeSource = {
+  id: string;
+  authority: KnowledgeSourceAuthority;
+  platforms: Platform[];
+  status: "active" | "staged";
+  usage: "api_fact" | "practice_reminder" | "review_only";
+  reference: string;
+  note: string;
+};
+
+type ConversionGuidanceCatalog = {
+  schemaVersion: number;
+  sources: KnowledgeSource[];
+  ruleFiles: string[];
+};
+
 type DocumentRecord = {
   id: string;
   platform: Platform;
@@ -130,6 +168,8 @@ type KnowledgeBase = {
   chunksBySymbolId: Map<string, ChunkRecord[]>;
   aliasesByPlatform: Map<Platform, Map<string, AliasRecord[]>>;
   normalizedMarkdownByFile: Map<string, Promise<string>>;
+  conversionGuidance: ConversionGuidanceRule[];
+  knowledgeSourcesById: Map<string, KnowledgeSource>;
 };
 
 type RetrievalRecord = {
@@ -170,6 +210,8 @@ export type ApiDocumentRetrievalMetadata = {
   retrievalDurationMs: number;
   documentBudgetCharacters: number;
   outputTokenReserve: number;
+  officialGuidanceCount: number;
+  historicalGuidanceCount: number;
 };
 
 export type ApiDocumentContext = {
@@ -193,6 +235,7 @@ const INDEX_FILES = [
   "conflicts.jsonl",
   "platform-resolution.json"
 ] as const;
+const CONVERSION_GUIDANCE_CATALOG_FILE = ["api-docs", "knowledge", "conversion-guidance.json"] as const;
 
 const BUILTIN_NAMES = new Set([
   "abs", "all", "any", "bool", "dict", "enumerate", "filter", "float", "format", "getattr", "hasattr", "int", "isinstance",
@@ -209,7 +252,6 @@ const CAPABILITY_TERMS: Record<Capability, string[]> = {
   risk: ["risk", "stop_loss", "风控", "止损", "涨跌停", "停牌"]
 };
 
-const BASE_CAPABILITIES: Capability[] = ["lifecycle", "data", "scheduling", "order", "account"];
 const CONTEXT_INTRO = [
   "以下内容是根据当前任务，从目标平台和源平台API文档中检索到的相关参考资料。",
   "",
@@ -281,6 +323,9 @@ export async function retrieveApiDocumentContext(input: ApiDocumentRetrievalInpu
     }
   }
 
+  const matchedGuidance = findConversionGuidance(kb.conversionGuidance, input.task, platforms, taskText, detectedApiNames);
+  records.push(...matchedGuidance.map((rule) => recordFromConversionGuidance(rule, platforms, kb.knowledgeSourcesById)));
+
   const deduplicated = deduplicateRecords(records);
   const budget = calculateDocumentBudget(input);
   const effectiveDocumentBudget = calculateEffectiveDocumentBudget(
@@ -317,7 +362,9 @@ export async function retrieveApiDocumentContext(input: ApiDocumentRetrievalInpu
     documentCompressionApplied: formatted.compressed,
     retrievalDurationMs: Math.round((performance.now() - startedAt) * 10) / 10,
     documentBudgetCharacters: effectiveDocumentBudget,
-    outputTokenReserve: budget.outputTokenReserve
+    outputTokenReserve: budget.outputTokenReserve,
+    officialGuidanceCount: matchedGuidance.filter((rule) => rule.evidenceLevel === "official").length,
+    historicalGuidanceCount: matchedGuidance.filter((rule) => rule.evidenceLevel === "historical").length
   };
 
   logRetrieval(metadata);
@@ -391,15 +438,42 @@ async function readKnowledgeBase(): Promise<KnowledgeBase> {
   const indexDirectory = path.join(root, "api-docs", "index");
 
   try {
-    await Promise.all(INDEX_FILES.map((file) => fs.access(path.join(indexDirectory, file))));
-    const [documents, symbols, chunks, aliases, conflicts, resolution] = await Promise.all([
+    const knowledgeDirectory = path.join(root, "api-docs", "knowledge");
+    const conversionGuidanceCatalogPath = path.join(root, ...CONVERSION_GUIDANCE_CATALOG_FILE);
+    await Promise.all([...INDEX_FILES.map((file) => fs.access(path.join(indexDirectory, file))), fs.access(conversionGuidanceCatalogPath)]);
+    const [documents, symbols, chunks, aliases, conflicts, resolution, conversionGuidanceCatalogValue] = await Promise.all([
       readJsonl<DocumentRecord>(path.join(indexDirectory, "documents.jsonl")),
       readJsonl<SymbolRecord>(path.join(indexDirectory, "symbols.jsonl")),
       readJsonl<ChunkRecord>(path.join(indexDirectory, "chunks.jsonl")),
       readJsonl<AliasRecord>(path.join(indexDirectory, "aliases.jsonl")),
       readJsonl<ConflictRecord>(path.join(indexDirectory, "conflicts.jsonl")),
-      readJson<PlatformResolution>(path.join(indexDirectory, "platform-resolution.json"))
+      readJson<PlatformResolution>(path.join(indexDirectory, "platform-resolution.json")),
+      readJson<unknown>(conversionGuidanceCatalogPath)
     ]);
+    const conversionGuidanceCatalog = parseConversionGuidanceCatalog(conversionGuidanceCatalogValue);
+    const conversionGuidanceFiles = await Promise.all(conversionGuidanceCatalog.ruleFiles.map(async (file) => {
+      const filePath = path.resolve(knowledgeDirectory, file);
+      if (!isPathWithin(filePath, knowledgeDirectory)) {
+        throw new Error(`conversion guidance file ${file} is outside knowledge directory`);
+      }
+      return readJson<unknown>(filePath);
+    }));
+    const conversionGuidance = conversionGuidanceFiles.flatMap((file, index) =>
+      parseConversionGuidanceRuleFile(file, conversionGuidanceCatalog.ruleFiles[index] ?? "unknown")
+    );
+    const knowledgeSourcesById = new Map(conversionGuidanceCatalog.sources.map((source) => [source.id, source]));
+    for (const rule of conversionGuidance) {
+      for (const sourceId of rule.sourceIds) {
+        const source = knowledgeSourcesById.get(sourceId);
+        if (!source) {
+          throw new Error(`conversion guidance rule ${rule.id} references missing source ${sourceId}`);
+        }
+        const expectedUsage = rule.evidenceLevel === "official" ? "api_fact" : "practice_reminder";
+        if (source.status !== "active" || source.usage !== expectedUsage || source.authority !== rule.evidenceLevel) {
+          throw new Error(`conversion guidance rule ${rule.id} has an ineligible source ${sourceId}`);
+        }
+      }
+    }
 
     if (documents.length === 0 || symbols.length === 0 || chunks.length === 0) {
       throw new Error("required API document indexes are empty");
@@ -455,7 +529,9 @@ async function readKnowledgeBase(): Promise<KnowledgeBase> {
       symbolById,
       chunksBySymbolId,
       aliasesByPlatform,
-      normalizedMarkdownByFile: new Map()
+      normalizedMarkdownByFile: new Map(),
+      conversionGuidance,
+      knowledgeSourcesById
     };
   } catch (error) {
     throw new ApiDocumentKnowledgeBaseError("本地 API 文档知识库缺失或损坏", { cause: error });
@@ -483,6 +559,145 @@ function resolveTaskPlatforms(task: AiTask, taskText: string, kb: KnowledgeBase)
   }
 
   return deduplicatePlatformSelections(selections);
+}
+
+function parseConversionGuidanceCatalog(value: unknown): ConversionGuidanceCatalog {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("conversion guidance catalog must be an object");
+  }
+  const catalog = value as Partial<ConversionGuidanceCatalog>;
+  if (catalog.schemaVersion !== 1 || !Array.isArray(catalog.sources) || !Array.isArray(catalog.ruleFiles)) {
+    throw new Error("conversion guidance catalog schema is invalid");
+  }
+  if (!catalog.sources.every(isKnowledgeSource) || !catalog.ruleFiles.every(isSafeKnowledgeFileName)) {
+    throw new Error("conversion guidance catalog entries are invalid");
+  }
+  const ids = new Set<string>();
+  for (const source of catalog.sources) {
+    if (ids.has(source.id)) throw new Error(`duplicate knowledge source ${source.id}`);
+    ids.add(source.id);
+  }
+  return { schemaVersion: 1, sources: catalog.sources, ruleFiles: catalog.ruleFiles };
+}
+
+function parseConversionGuidanceRuleFile(value: unknown, fileName: string): ConversionGuidanceRule[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`conversion guidance file ${fileName} must be an object`);
+  }
+  const file = value as Partial<ConversionGuidanceRuleFile>;
+  if (file.schemaVersion !== 1 || !isGuidanceEvidenceLevel(file.evidenceLevel) || !Array.isArray(file.rules)) {
+    throw new Error(`conversion guidance file ${fileName} schema is invalid`);
+  }
+
+  return file.rules.map((rule, index) => {
+    if (!rule || typeof rule !== "object" ||
+      !isGuidanceEvidenceLevel(rule.evidenceLevel) ||
+      rule.evidenceLevel !== file.evidenceLevel ||
+      !Array.isArray(rule.platforms) || !rule.platforms.every(isPlatform) ||
+      !Array.isArray(rule.taskTypes) || !rule.taskTypes.every(isAiTaskType) ||
+      !Array.isArray(rule.triggerTerms) || !rule.triggerTerms.every(isNonEmptyString) ||
+      !isNonEmptyString(rule.id) || !isNonEmptyString(rule.title) || !isNonEmptyString(rule.guidance) ||
+      !Array.isArray(rule.sourceIds) || !rule.sourceIds.every(isNonEmptyString) ||
+      typeof rule.priority !== "number" || !Number.isFinite(rule.priority)) {
+      throw new Error(`conversion guidance rule ${fileName}:${index} is invalid`);
+    }
+    return rule;
+  });
+}
+
+function findConversionGuidance(
+  rules: ConversionGuidanceRule[],
+  task: AiTask,
+  selections: PlatformSelection[],
+  taskText: string,
+  apiNames: string[]
+) {
+  const selectedPlatforms = new Set(selections.map((selection) => selection.platform));
+  const searchText = `${taskText}\n${apiNames.join("\n")}`.toLowerCase();
+  const qmtSelected = selectedPlatforms.has("qmt");
+  const candidates = rules
+    .filter((rule) => rule.taskTypes.includes(task.type) && rule.platforms.some((platform) => selectedPlatforms.has(platform)))
+    .map((rule) => ({
+      rule,
+      matchedTerms: rule.triggerTerms.filter((term) => searchText.includes(term.toLowerCase())).length
+    }))
+    .filter(({ rule, matchedTerms }) => matchedTerms > 0 || (qmtSelected && rule.defaultForQmt === true));
+
+  const compare = (left: typeof candidates[number], right: typeof candidates[number]) =>
+    right.matchedTerms - left.matchedTerms || right.rule.priority - left.rule.priority || left.rule.id.localeCompare(right.rule.id);
+  const officialDefaults = candidates
+    .filter((item) => item.rule.evidenceLevel === "official" && qmtSelected && item.rule.defaultForQmt === true)
+    .sort(compare)
+    .slice(0, 1);
+  const official = candidates
+    .filter((item) => item.rule.evidenceLevel === "official" && !officialDefaults.some((selected) => selected.rule.id === item.rule.id))
+    .sort(compare)
+    .slice(0, 2);
+  const historical = candidates
+    .filter((item) => item.rule.evidenceLevel === "historical")
+    .sort(compare)
+    .slice(0, 1);
+
+  return [...officialDefaults, ...official, ...historical].map((item) => item.rule);
+}
+
+function recordFromConversionGuidance(rule: ConversionGuidanceRule, selections: PlatformSelection[], sourcesById: Map<string, KnowledgeSource>): RetrievalRecord {
+  const platform = selections.find((selection) => rule.platforms.includes(selection.platform))?.platform ?? rule.platforms[0] ?? "qmt";
+  const official = rule.evidenceLevel === "official";
+  const sources = rule.sourceIds.map((sourceId) => sourcesById.get(sourceId));
+  if (sources.some((source) => !source)) {
+    throw new ApiDocumentKnowledgeBaseError(`转换知识规则 ${rule.id} 引用了不存在的来源`);
+  }
+  return {
+    key: `guidance:${rule.id}`,
+    platform,
+    variant: official ? "official-priority" : "historical-practice",
+    documentType: official ? "官方运行语义" : "历史策略实践",
+    title: `${official ? "官方优先" : "实践提醒"}：${rule.title}`,
+    apiName: null,
+    signature: null,
+    parameters: "按命中的任务语义适用",
+    returns: "不适用",
+    summary: rule.guidance,
+    source: sources.map((source) => source?.reference).join(" | "),
+    detail: null,
+    direct: true,
+    capability: null,
+    symbolId: null,
+    chunkId: null,
+    score: official ? 960 + rule.priority : 500 + rule.priority
+  };
+}
+
+function isKnowledgeSource(value: unknown): value is KnowledgeSource {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const source = value as Partial<KnowledgeSource>;
+  return isNonEmptyString(source.id) &&
+    (source.authority === "official" || source.authority === "supplementary" || source.authority === "historical") &&
+    Array.isArray(source.platforms) && source.platforms.every(isPlatform) &&
+    (source.status === "active" || source.status === "staged") &&
+    (source.usage === "api_fact" || source.usage === "practice_reminder" || source.usage === "review_only") &&
+    isNonEmptyString(source.reference) && isNonEmptyString(source.note);
+}
+
+function isSafeKnowledgeFileName(value: unknown): value is string {
+  return isNonEmptyString(value) && /^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/.test(value);
+}
+
+function isGuidanceEvidenceLevel(value: unknown): value is GuidanceEvidenceLevel {
+  return value === "official" || value === "historical";
+}
+
+function isPlatform(value: unknown): value is Platform {
+  return value === "ptrade" || value === "qmt" || value === "joinquant";
+}
+
+function isAiTaskType(value: unknown): value is AiTask["type"] {
+  return value === "strategy_generation" || value === "code_conversion" || value === "code_analysis";
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 type PlatformSelection = {
@@ -776,15 +991,9 @@ function formatMinimumRecord(record: RetrievalRecord) {
 }
 
 function detectCapabilities(task: AiTask, text: string): Capability[] {
-  const capabilities = new Set<Capability>(BASE_CAPABILITIES);
-  for (const capability of ["finance", "risk"] as const) {
-    if (scoreText(text, CAPABILITY_TERMS[capability]) > 0) capabilities.add(capability);
-  }
-  if (task.type === "code_analysis") {
-    const necessary = [...capabilities].filter((capability) => scoreText(text, CAPABILITY_TERMS[capability]) > 0);
-    return necessary.length > 0 ? necessary : ["lifecycle", "data"];
-  }
-  return [...capabilities];
+  return (Object.entries(CAPABILITY_TERMS) as Array<[Capability, string[]]>)
+    .filter(([, terms]) => scoreText(text, terms) > 0)
+    .map(([capability]) => capability);
 }
 
 function detectPlatformFromText(text: string, kb: KnowledgeBase): Platform | null {
@@ -966,7 +1175,9 @@ function logRetrieval(metadata: ApiDocumentRetrievalMetadata) {
     document_context_character_count: metadata.documentContextCharacterCount,
     estimated_document_tokens: metadata.estimatedDocumentTokens,
     document_compression_applied: metadata.documentCompressionApplied,
-    retrieval_duration_ms: metadata.retrievalDurationMs
+    retrieval_duration_ms: metadata.retrievalDurationMs,
+    official_guidance_count: metadata.officialGuidanceCount,
+    historical_guidance_count: metadata.historicalGuidanceCount
   }));
 }
 

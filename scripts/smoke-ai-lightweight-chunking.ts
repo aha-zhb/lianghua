@@ -38,7 +38,9 @@ async function main() {
         documentCompressionApplied: false,
         retrievalDurationMs: 0,
         documentBudgetCharacters: 4000,
-        outputTokenReserve: 80000
+        outputTokenReserve: 80000,
+        officialGuidanceCount: 0,
+        historicalGuidanceCount: 0
       }
     }
   };

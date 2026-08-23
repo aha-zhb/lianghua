@@ -25,6 +25,7 @@ type AppShellProps = {
   children: ReactNode;
   initialCurrentUser?: CurrentUserData | null;
   paymentFeatureEnabled?: boolean;
+  showAdminEntry?: boolean;
 };
 
 type NavItem = {
@@ -144,7 +145,7 @@ const RECENT_CONVERSATION_LIMIT = 20;
 const TASK_SWITCH_MIN_VISIBLE_MS = 220;
 const TASK_SWITCH_FALLBACK_MS = 30000;
 
-export function AppShell({ children, initialCurrentUser = null, paymentFeatureEnabled = false }: AppShellProps) {
+export function AppShell({ children, initialCurrentUser = null, paymentFeatureEnabled = false, showAdminEntry = false }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -603,10 +604,13 @@ export function AppShell({ children, initialCurrentUser = null, paymentFeatureEn
             onClose={() => setCreditActionsOpen(false)}
             onLogout={handleLogout}
             onOpenInvite={handleOpenInviteFromMenu}
+            onOpenAdmin={() => { setCreditActionsOpen(false); router.push("/admin/conversion-evaluations"); }}
             onOpenRecharge={handleOpenRechargeFromMenu}
             onOpenStatement={handleOpenStatement}
             open={creditActionsOpen}
             paymentFeatureEnabled={paymentFeatureEnabled}
+            showAdminEntry={showAdminEntry}
+            userDisplayName={currentUser?.user.displayName}
           />
           <button
             aria-label={isLoggedIn ? "打开积分操作菜单" : "打开登录注册弹窗"}

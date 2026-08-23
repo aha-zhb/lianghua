@@ -224,6 +224,12 @@ export function isAdminModelConfigWriteEnabled() {
   return isAdminWriteEnabled() && isExplicitlyEnabled(process.env.ADMIN_MODEL_CONFIG_WRITE_ENABLED);
 }
 
+// Conversion evaluation is a local release-check tool. It must never expose a
+// production-only database dependency or create model-cost controls online.
+export function isLocalConversionEvaluationEnabled() {
+  return process.env.NODE_ENV !== "production";
+}
+
 export function getAiProviderMode(): AiProviderMode {
   const provider = process.env.LIGHTQUANT_AI_PROVIDER ?? (process.env.NODE_ENV === "production" ? "deepseek" : "mock");
 

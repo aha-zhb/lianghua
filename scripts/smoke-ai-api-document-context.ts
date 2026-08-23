@@ -56,13 +56,26 @@ const qmt = await retrieve(createTask("strategy_generation", {
   prompt: "用 get_market_data_ex 和 passorder 生成QMT内置Python策略"
 }));
 assert.ok(qmt.text.includes("版本：builtin-python"), "QMT should default to builtin-python");
-assert.ok(!/XtQuant|VBA/i.test(qmt.text), "QMT builtin-python context must not mix XtQuant or VBA");
+assert.ok(!qmt.text.includes("版本：XtQuant") && !qmt.text.includes("版本：VBA"), "QMT builtin-python context must not mix XtQuant or VBA documentation");
+assert.ok(qmt.text.includes("官方优先：QMT 运行模式边界"), "QMT should receive official-priority runtime guidance");
+assert.ok(qmt.metadata.officialGuidanceCount >= 2, "QMT market-data task should receive matched official guidance");
 
 const explicitXtQuant = await retrieve(createTask("strategy_generation", {
   targetPlatform: "QMT XtQuant",
   prompt: "生成 XtQuant 策略"
 }));
 assert.ok(!explicitXtQuant.text.includes("版本：builtin-python"), "explicit XtQuant must not receive builtin-python docs");
+assert.ok(explicitXtQuant.text.includes("官方优先：QMT 运行模式边界"), "explicit XtQuant should receive mode-boundary guidance without builtin docs");
+
+const qmtConversionGuidance = await retrieve(createTask("code_conversion", {
+  sourcePlatform: "JoinQuant",
+  targetPlatform: "QMT",
+  prompt: "转为 QMT 内置 Python，在 handlebar 中用 passorder 下单",
+  inputCode: "def initialize(context):\n    run_daily(trade, '09:30')\n\ndef trade(context):\n    order_target_value('000001.XSHE', 0)"
+}));
+assert.ok(qmtConversionGuidance.metadata.officialGuidanceCount >= 2, "QMT conversion should include matched official guidance");
+assert.equal(qmtConversionGuidance.metadata.historicalGuidanceCount, 1, "conversion should include at most one historical practice reminder");
+assert.ok(qmtConversionGuidance.text.includes("实践提醒：历史策略"), "historical guidance must stay explicitly labelled as practice");
 
 const chunkAndNormalizedFallback = await retrieve(createTask("code_analysis", {
   sourcePlatform: "JoinQuant",
@@ -76,10 +89,9 @@ const generationBase = await retrieve(createTask("strategy_generation", {
   targetPlatform: "JoinQuant",
   prompt: "生成一个简单轮动策略"
 }));
-for (const section of ["生命周期", "行情与数据", "调度", "下单与交易", "账户与持仓"]) {
-  assert.ok(generationBase.text.includes(`### ${section}`), `strategy generation should include ${section} base documentation`);
-}
-assert.ok(generationBase.metadata.documentContextCharacterCount < 30000, "simple strategy should not inject a large unrelated document set");
+assert.equal(generationBase.metadata.includedApiNames.length, 0, "generic strategy generation should not fabricate an API retrieval target");
+assert.ok(generationBase.metadata.matchedSymbolCount === 0 && generationBase.metadata.matchedChunkCount === 0, "generic strategy generation should not inject unrelated base chapters");
+assert.ok(generationBase.metadata.documentContextCharacterCount < 1000, "generic strategy generation should keep document context minimal");
 
 const conversion = await retrieve(createTask("code_conversion", {
   sourcePlatform: "JoinQuant",

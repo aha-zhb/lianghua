@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "evidenceLevel": "historical",
+  "rules": [
+    {
+      "id": "historical-preserve-order-guards",
+      "evidenceLevel": "historical",
+      "platforms": ["joinquant", "ptrade", "qmt"],
+      "taskTypes": ["code_conversion"],
+      "triggerTerms": ["order_target_value", "order_value", "order_target", "下单", "卖出", "high_limit", "closeable_amount"],
+      "priority": 60,
+      "title": "历史策略实践：下单前保护逻辑应保留",
+      "guidance": "历史策略反复出现可卖量、停牌/涨跌停、有效价格、现金和整手约束。转换时应保留这些业务保护条件，仅把行情和持仓字段替换为目标平台官方定义；不要因为目标平台 API 不同而删除保护逻辑。",
+      "sourceIds": ["historical-strategy-distillation"]
+    },
+    {
+      "id": "historical-preserve-schedule-semantics",
+      "evidenceLevel": "historical",
+      "platforms": ["joinquant", "ptrade", "qmt"],
+      "taskTypes": ["code_conversion"],
+      "triggerTerms": ["run_daily", "run_weekly", "run_monthly", "handlebar", "调仓", "止损", "every_bar"],
+      "priority": 59,
+      "title": "历史策略实践：调度频率与状态推进应保留",
+      "guidance": "历史策略中的调仓日、日内多时点、每 bar 止损和收盘后状态更新属于策略语义。转换时应以目标平台原生回调或时间门控重建触发频率，并使用策略 bar 时间驱动回测状态，不能用 datetime.now() 替代历史时间。",
+      "sourceIds": ["historical-strategy-distillation"]
+    }
+  ]
+}

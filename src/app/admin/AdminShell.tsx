@@ -2,14 +2,15 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { LegalFooter } from "@/components/shell/LegalFooter";
 import { MaterialIcon } from "@/components/ui/MaterialIcon";
+import { isLocalConversionEvaluationEnabled } from "@/server/env";
 
 type AdminShellProps = {
-  active: "overview" | "users" | "credit-ledger" | "credit-adjustments" | "orders" | "contact-requests" | "wechat-group-qr" | "model-config" | "ai-tasks" | "files";
+  active: "overview" | "users" | "credit-ledger" | "credit-adjustments" | "orders" | "contact-requests" | "wechat-group-qr" | "model-config" | "ai-tasks" | "files" | "conversion-evaluations";
   adminPhone: string;
   children: ReactNode;
 };
 
-const navItems = [
+const allNavItems = [
   { key: "overview", href: "/admin", icon: "dashboard", label: "总览" },
   { key: "users", href: "/admin/users", icon: "group", label: "用户" },
   { key: "credit-ledger", href: "/admin/credit-ledger", icon: "account_balance_wallet", label: "积分流水" },
@@ -18,9 +19,12 @@ const navItems = [
   { key: "contact-requests", href: "/admin/contact-requests", icon: "forum", label: "留言" },
   { key: "wechat-group-qr", href: "/admin/wechat-group-qr", icon: "qr_code", label: "微信群" },
   { key: "model-config", href: "/admin/model-config", icon: "tune", label: "模型配置" },
+  { key: "conversion-evaluations", href: "/admin/conversion-evaluations", icon: "monitoring", label: "转换测评" },
   { key: "ai-tasks", href: "/admin/ai-tasks", icon: "psychology", label: "AI 任务" },
   { key: "files", href: "/admin/files", icon: "upload_file", label: "文件" }
 ] as const;
+
+const navItems = allNavItems.filter((item) => item.key !== "conversion-evaluations" || isLocalConversionEvaluationEnabled());
 
 export function AdminShell({ active, adminPhone, children }: AdminShellProps) {
   return (

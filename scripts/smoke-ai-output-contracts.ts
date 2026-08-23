@@ -491,7 +491,9 @@ function createTestApiDocumentContext(task: AiTask) {
       documentCompressionApplied: false,
       retrievalDurationMs: 0,
       documentBudgetCharacters: 1000,
-      outputTokenReserve: 1000
+      outputTokenReserve: 1000,
+      officialGuidanceCount: 0,
+      historicalGuidanceCount: 0
     }
   };
 }

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "evidenceLevel": "official",
+  "rules": [
+    {
+      "id": "joinquant-official-query-boundary",
+      "evidenceLevel": "official",
+      "platforms": ["joinquant"],
+      "taskTypes": ["strategy_generation", "code_conversion", "code_analysis"],
+      "triggerTerms": ["get_fundamentals", "query", "valuation", "indicator", "财务", "基本面"],
+      "priority": 100,
+      "title": "JoinQuant 财务查询边界",
+      "guidance": "JoinQuant 的 get_fundamentals 接收 query_object；转换时应先拆出字段、过滤、排序、限制和取数日期，再按目标平台已检索到的原生财务接口重建。不得把 JoinQuant query 对象原样传入其他平台。",
+      "sourceIds": ["joinquant-web-help"]
+    },
+    {
+      "id": "ptrade-official-variant-boundary",
+      "evidenceLevel": "official",
+      "platforms": ["ptrade"],
+      "taskTypes": ["strategy_generation", "code_conversion", "code_analysis"],
+      "triggerTerms": ["ptrade", "p-trade", "国金", "申万", "券商版本", "get_fundamentals", "get_price", "get_history"],
+      "priority": 100,
+      "title": "PTrade 券商版本边界",
+      "guidance": "PTrade 的同名能力可能随券商版本不同而变化。未明确券商时以国金主文档解析；仅当主文档未覆盖时才参考申万补充，且不能将两个版本的签名、字段或回调混写。",
+      "sourceIds": ["ptrade-guojin-docs", "ptrade-shenwan-docs"]
+    },
+    {
+      "id": "qmt-official-runtime-mode",
+      "evidenceLevel": "official",
+      "platforms": ["qmt"],
+      "taskTypes": ["strategy_generation", "code_conversion", "code_analysis"],
+      "triggerTerms": ["qmt", "迅投", "contextinfo", "xtquant", "miniqmt", "vba"],
+      "defaultForQmt": true,
+      "priority": 100,
+      "title": "QMT 运行模式边界",
+      "guidance": "先确定 QMT 内置 Python、XtQuant/MiniQMT 或 VBA 中的一种运行模式。未明确子模式时仅按内置 Python 处理；ContextInfo/内置交易函数与 xtquant 连接交易接口不能混写。",
+      "sourceIds": ["qmt-thinktrader-official"]
+    },
+    {
+      "id": "qmt-official-builtin-market-data",
+      "evidenceLevel": "official",
+      "platforms": ["qmt"],
+      "taskTypes": ["strategy_generation", "code_conversion", "code_analysis"],
+      "triggerTerms": ["get_market_data_ex", "get_market_data", "contextinfo", "行情", "历史行情", "subscribe"],
+      "priority": 95,
+      "title": "QMT 内置 Python 行情读取语义",
+      "guidance": "ContextInfo.get_market_data_ex 可读取实时与历史行情；不要在 init 中依赖它取得实时数据。历史数据依赖本地数据，subscribe=False 只读取本地已有数据；需区分周期、复权、停牌填充和订阅行为。",
+      "sourceIds": ["qmt-thinktrader-official"]
+    },
+    {
+      "id": "qmt-official-order-trigger",
+      "evidenceLevel": "official",
+      "platforms": ["qmt"],
+      "taskTypes": ["strategy_generation", "code_conversion"],
+      "triggerTerms": ["passorder", "quicktrade", "下单", "委托", "handlebar"],
+      "priority": 93,
+      "title": "QMT 下单触发时机",
+      "guidance": "下单时需明确 quickTrade 语义：0 为 K 线结束触发，1 为非历史最后 bar 触发，2 为运行到交易函数即触发。handlebar、定时器和初始化回调的下单时机不同；提交委托不等同于已成交，不能把委托返回当作成交确认。",
+      "sourceIds": ["qmt-thinktrader-official"]
+    },
+    {
+      "id": "qmt-official-financial-disclosure-time",
+      "evidenceLevel": "official",
+      "platforms": ["qmt"],
+      "taskTypes": ["strategy_generation", "code_conversion", "code_analysis"],
+      "triggerTerms": ["get_financial_data", "财务", "基本面", "balance", "income", "cashflow", "公告"],
+      "priority": 87,
+      "title": "QMT 财务数据可用时间",
+      "guidance": "使用 XtData 财务数据前需要确保对应财务表已下载；report_time 按报告期筛选，announce_time 按披露期筛选。涉及回测选股时，应按当时可披露的数据口径取数，避免把报告期数据当成当日已知信息。",
+      "sourceIds": ["qmt-thinktrader-official"]
+    }
+  ]
+}
