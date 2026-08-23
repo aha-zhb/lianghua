@@ -564,45 +564,6 @@ model AiTaskResult {
   @@map("ai_task_results")
 }
 
-model ConversionEvalRun {
-  id         String   @id @default(uuid()) @db.Uuid
-  testSetId  String   @map("test_set_id") @db.VarChar(80)
-  skillVersion String @map("skill_version") @db.VarChar(80)
-  model      String?  @db.VarChar(120)
-  status     String   @db.VarChar(20)
-  totalScore Float?   @map("total_score")
-  passCount  Int      @default(0) @map("pass_count")
-  warnCount  Int      @default(0) @map("warn_count")
-  blockCount Int      @default(0) @map("block_count")
-  startedAt  DateTime @map("started_at") @db.Timestamptz(3)
-  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
-  createdAt DateTime  @map("created_at") @db.Timestamptz(3)
-
-  caseResults ConversionEvalCaseResult[]
-
-  @@index([testSetId, createdAt])
-  @@map("conversion_eval_runs")
-}
-
-model ConversionEvalCaseResult {
-  id               String   @id @default(uuid()) @db.Uuid
-  runId            String   @map("run_id") @db.Uuid
-  caseId           String   @map("case_id") @db.VarChar(80)
-  caseName         String   @map("case_name") @db.VarChar(160)
-  targetPlatform   String   @map("target_platform") @db.VarChar(80)
-  score            Float
-  status           String   @db.VarChar(20)
-  issues           Json?
-  generatedCodeSha String?  @map("generated_code_sha") @db.VarChar(64)
-  createdAt        DateTime @map("created_at") @db.Timestamptz(3)
-
-  run ConversionEvalRun @relation(fields: [runId], references: [id], onDelete: Cascade)
-
-  @@unique([runId, caseId])
-  @@index([runId, createdAt])
-  @@map("conversion_eval_case_results")
-}
-
 model AiConversation {
   id             String               @id @default(uuid()) @db.Uuid
   userId         String               @map("user_id") @db.Uuid

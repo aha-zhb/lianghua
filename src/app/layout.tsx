@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/AppShell";
 import { getOptionalCurrentUserProfile } from "@/server/auth/current-user";
-import { getAdminPhoneWhitelist, isLocalConversionEvaluationEnabled, isPaymentFeatureEnabled } from "@/server/env";
+import { isLocalConversionEvaluationEnabled, isPaymentFeatureEnabled } from "@/server/env";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +32,7 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const initialCurrentUser = await getOptionalCurrentUserProfile();
   const paymentFeatureEnabled = isPaymentFeatureEnabled();
-  const showAdminEntry = Boolean(initialCurrentUser && isLocalConversionEvaluationEnabled() && getAdminPhoneWhitelist().includes(initialCurrentUser.user.phone));
+  const showAdminEntry = Boolean(initialCurrentUser && isLocalConversionEvaluationEnabled());
 
   return (
     <html lang="zh-CN">

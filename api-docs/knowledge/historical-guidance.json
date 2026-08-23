@@ -23,6 +23,28 @@
       "title": "历史策略实践：调度频率与状态推进应保留",
       "guidance": "历史策略中的调仓日、日内多时点、每 bar 止损和收盘后状态更新属于策略语义。转换时应以目标平台原生回调或时间门控重建触发频率，并使用策略 bar 时间驱动回测状态，不能用 datetime.now() 替代历史时间。",
       "sourceIds": ["historical-strategy-distillation"]
+    },
+    {
+      "id": "ptrade-historical-history-window-boundary",
+      "evidenceLevel": "historical",
+      "platforms": ["ptrade", "joinquant", "qmt"],
+      "taskTypes": ["code_conversion"],
+      "triggerTerms": ["get_history", "include=", "历史窗口", "当前bar", "均线", "moving average"],
+      "priority": 72,
+      "title": "PTrade 样例实践：历史窗口与当前 bar 要分开处理",
+      "guidance": "样例中既有只取已完成历史数据后再单独处理当前 bar 的均线计算，也有明确包含当前周期的数据读取。转换时应保留源策略的窗口口径，不能因替换行情 API 而重复计入或遗漏当前 bar；是否包含当前 bar、复权与返回形态必须再以目标平台官方文档实现。",
+      "sourceIds": ["local-ptrade-demo-distillation"]
+    },
+    {
+      "id": "ptrade-historical-rebalance-intent",
+      "evidenceLevel": "historical",
+      "platforms": ["ptrade", "joinquant", "qmt"],
+      "taskTypes": ["code_conversion"],
+      "triggerTerms": ["order_target_value", "order_value", "order_target", "调仓", "再平衡", "持仓"],
+      "priority": 71,
+      "title": "PTrade 样例实践：保留调仓意图与卖买顺序",
+      "guidance": "指数增强、小市值和配对样例都把“清理非目标持仓、按目标金额或增量买入、受可用资金约束”作为连续语义。转换时应保留目标集合、卖出/买入顺序及金额或数量意图；仅用目标平台官方下单接口重建实现，不能按同名函数机械替换。",
+      "sourceIds": ["local-ptrade-demo-distillation"]
     }
   ]
 }

@@ -49,6 +49,12 @@ export type AiRuntimeConfigSummary = {
 };
 
 export async function resolveAiRuntimeConfig(): Promise<AiRuntimeConfig> {
+  // Local conversion evaluation can run from environment-based model settings
+  // without a local Postgres instance or an admin model profile.
+  if (process.env.NODE_ENV !== "production" && !process.env.DATABASE_URL?.trim()) {
+    return resolveEnvRuntimeConfig();
+  }
+
   const activeProfile = await getRepository().getActiveAiModelProfile();
 
   if (activeProfile) {

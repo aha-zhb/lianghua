@@ -977,6 +977,13 @@ function formatRecords(records: RetrievalRecord[], budget: number) {
 }
 
 function formatMinimumRecord(record: RetrievalRecord) {
+  if (record.documentType === "官方运行语义" || record.documentType === "历史策略实践") {
+    return [
+      `规则：${record.title}`,
+      `要点：${record.summary}`,
+      `来源：${record.source}`
+    ].join("\n");
+  }
   return [
     `平台：${platformLabel(record.platform)}`,
     `版本：${record.variant}`,

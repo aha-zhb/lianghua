@@ -6,6 +6,11 @@
     {"id":"ptrade-shenwan-docs","authority":"official","platforms":["ptrade"],"status":"active","usage":"api_fact","reference":"api-docs/normalized/ptrade/shenwan/","note":"PTrade 券商变体补充；不能覆盖国金主记录。"},
     {"id":"qmt-thinktrader-official","authority":"official","platforms":["qmt"],"status":"active","usage":"api_fact","reference":"https://docs.thinktrader.net/ | https://dict.thinktrader.net/dictionary/","note":"迅投 QMT 官方知识库和数据字典；当前本地事实索引覆盖内置 Python。"},
     {"id":"ptradeapi-mirror","authority":"supplementary","platforms":["ptrade"],"status":"staged","usage":"review_only","reference":"https://ptradeapi.com/","note":"跨券商/版本的补充镜像候选；须逐条与目标券商官方文档核验后才能升级为 active。"},
+    {"id":"local-ptrade-ai-materials","authority":"supplementary","platforms":["ptrade"],"status":"staged","usage":"review_only","reference":"本地文件/03_量化代码转换平台/0. 知识库/1. PTradeAI量化知识库/","note":"个人整理资料与演示；API 清单已与现有国金索引全量重叠，且至少一份 JSON 格式不完整。仅用于逐条交叉核验或提取实践范式。"},
+    {"id":"local-qmt-legacy-materials","authority":"supplementary","platforms":["qmt"],"status":"staged","usage":"review_only","reference":"本地文件/03_量化代码转换平台/0. 知识库/2. QMT API知识库/ | 国信iQuant策略交易平台_Python_API_说明文档.pdf","note":"旧版/券商分发 QMT 资料，存在版本与运行模式差异；不能覆盖迅投当前官方事实源。"},
+    {"id":"local-platform-strategy-samples","authority":"historical","platforms":["joinquant","ptrade","qmt"],"status":"staged","usage":"review_only","reference":"本地文件/03_量化代码转换平台/1. 策略源码/","note":"JoinQuant、PTrade 与 QMT 策略样本。仅在逐文件抽取、保留来源行号并完成官方交叉核验后，才可形成历史实践规则。"},
+    {"id":"local-ptrade-demo-distillation","authority":"historical","platforms":["ptrade"],"status":"active","usage":"practice_reminder","reference":"api-docs/knowledge/evidence/ptrade-demo-batch-01.md","note":"已完成逐文件扫描与官方索引交叉核验的 18 个 PTrade 演示策略；仅用于行为语义提醒，不定义 API 签名或字段。"},
+    {"id":"local-jq-qmt-bridge-tool","authority":"supplementary","platforms":["joinquant","qmt"],"status":"staged","usage":"review_only","reference":"本地文件/03_量化代码转换平台/2. 聚宽中转 qmt 自动交易/","note":"第三方信号中转工具，包含外部通信、凭据配置和可执行文件；永久排除于转换知识、提示词和示例代码之外。"},
     {"id":"historical-strategy-distillation","authority":"historical","platforms":["joinquant","ptrade","qmt"],"status":"active","usage":"practice_reminder","reference":".codebuddy/skills/quant-strategy-distillation/output/","note":"真实历史策略的行为保护、状态管理和常见陷阱；不能定义或覆盖 API 事实。"}
   ],
   "ruleFiles": ["official-guidance.json", "historical-guidance.json"]

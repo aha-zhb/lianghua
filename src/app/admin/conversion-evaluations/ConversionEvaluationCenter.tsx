@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { AdminTable, StatusPill, Td, Th } from "@/app/admin/AdminShell";
 
-type TestSet = { id: string; name: string; description: string; caseCount: number };
+type TestSet = { id: string; name: string; description: string; caseCount: number; cases: Array<{ name: string; targetPlatform: string; focus: string }> };
 type EvalRun = {
   id: string; testSetId: string; skillVersion: string; model: string | null; status: string; totalScore: number | null;
   passCount: number; warnCount: number; blockCount: number; createdAt: string;
@@ -53,7 +53,7 @@ export function ConversionEvaluationCenter({ initialRuns, testSets }: { initialR
           {running ? "测试中…" : "开始测试"}
         </button>
       </div>
-      {selectedSet ? <p className="mt-sm text-caption-md text-secondary">{selectedSet.description} 共 {selectedSet.caseCount} 条用例。</p> : null}
+      {selectedSet ? <><p className="mt-sm text-caption-md text-secondary">{selectedSet.description} 共 {selectedSet.caseCount} 条用例。</p><details className="mt-sm rounded-md bg-surface-container-low px-sm py-xs text-caption-md text-secondary"><summary className="cursor-pointer text-caption-bold text-ink">查看测试用例</summary><ul className="mt-xs space-y-xxs pl-md">{selectedSet.cases.map((item) => <li key={item.name}>{item.name}（聚宽 → {item.targetPlatform}）：{item.focus}</li>)}</ul></details></> : null}
       {message ? <p aria-live="polite" className="mt-sm text-caption-md text-secondary">{message}</p> : null}
     </section>
 

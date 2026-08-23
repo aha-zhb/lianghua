@@ -26,6 +26,8 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:3010:3010"
+    volumes:
+      - lightquant_app_data:/app/.lightquant
 
   caddy:
     image: caddy:2.10-alpine
@@ -42,5 +44,6 @@ services:
 
 volumes:
   lightquant_postgres:
+  lightquant_app_data:
   lightquant_caddy_data:
   lightquant_caddy_config:

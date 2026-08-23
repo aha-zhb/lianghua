@@ -106,6 +106,14 @@ assert.ok(
 );
 assert.ok(conversion.metadata.documentContextCharacterCount <= 12000, "conversion document context should not exceed 12K characters");
 
+const ptradeHistoryWindowPractice = await retrieve(createTask("code_conversion", {
+  sourcePlatform: "JoinQuant",
+  targetPlatform: "PTrade",
+  prompt: "将均线策略转换到 PTrade，保留 get_history 的历史窗口和当前 bar 处理",
+  inputCode: "def trade(context):\n    closes = attribute_history('000001.XSHE', 20, '1d', ['close'])\n    return closes['close'].mean()"
+}));
+assert.equal(ptradeHistoryWindowPractice.metadata.historicalGuidanceCount, 1, "PTrade history-window conversion should include one practice reminder");
+
 const modification = await retrieve(createTask("strategy_generation", {
   targetPlatform: "PTrade",
   prompt: "修改现有下单逻辑",
